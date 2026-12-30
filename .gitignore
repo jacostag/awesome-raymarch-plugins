@@ -1,0 +1,10 @@
+# Editor and OS files
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Local build and test artifacts
+.build/
+tmp/
+*.log

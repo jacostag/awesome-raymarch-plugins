@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lua-tests:
+    name: Lua 5.4 plugin checks & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Lua 5.4
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4
+      - name: Run plugin checks and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x .github/scripts/check-plugins.sh
+          ./.github/scripts/check-plugins.sh
+
+  lint:
+    name: Shell & workflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck .github/scripts/*.sh
+      - name: Install and run actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/rhysd/actionlint/cmd/actionlint@latest
+          "$(go env GOPATH)/bin/actionlint"
