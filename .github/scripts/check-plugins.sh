@@ -41,7 +41,10 @@ while IFS= read -r -d '' file; do
       exit 1
     fi
 
-    mapfile -t cmds < <(awk '
+    cmds=()
+    while IFS= read -r cmd; do
+      [[ -n "$cmd" ]] && cmds+=("$cmd")
+    done < <(awk '
       /^--\[\[raymarch/ { in_hdr=1; next }
       in_hdr && /^\]\]/ { exit }
       in_hdr && /^\[commands\.[^]]+\]/ {
@@ -84,7 +87,7 @@ done < <(find plugins -type f -name '*.lua' -print0 | sort -z)
 echo "    Checked ${checked} headered plugin file(s)."
 
 echo "==> Running static security guardrails"
-if grep -rnE '\b(load|loadstring)[[:space:]]*\(' plugins/; then
+if grep -rnE '(^|[^A-Za-z0-9_])(load|loadstring)[[:space:]]*\(' plugins/; then
   echo "error: dynamic Lua load()/loadstring() is disallowed in plugins/" >&2
   exit 1
 fi
