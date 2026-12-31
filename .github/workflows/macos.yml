@@ -1,0 +1,41 @@
+name: macOS (best-effort)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lua-tests-macos:
+    name: Lua 5.4 checks & tests (macOS, best-effort)
+    runs-on: macos-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Lua 5.4 (macOS)
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install lua
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$(brew --prefix)/bin/lua" "$RUNNER_TEMP/bin/lua5.4"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run plugin checks and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x .github/scripts/check-plugins.sh
+          ./.github/scripts/check-plugins.sh
