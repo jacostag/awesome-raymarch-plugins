@@ -163,17 +163,6 @@ local function session_file(api, env)
     return home .. "/.config/raymarch/bw-session"
 end
 
-local function read_session(api, env)
-    local tok = trim(env_get(env, "BW_SESSION"))
-    if tok ~= "" then return tok end
-    local f = io.open(session_file(api, env), "r")
-    if not f then return nil end
-    local raw = trim(f:read("a"))
-    f:close()
-    if raw ~= "" and not raw:find("[%c]") then return raw end
-    return nil
-end
-
 local function bw_exec(args, api, env)
     local tok = trim(env_get(env, "BW_SESSION"))
     if tok ~= "" then

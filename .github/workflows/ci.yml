@@ -3,19 +3,44 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   lua-tests:
-    name: Lua 5.4 plugin checks & tests
-    runs-on: ubuntu-latest
+    name: Lua 5.4 plugin checks & tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
-      - name: Install Lua 5.4
+      - name: Install Lua 5.4 (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4
+      - name: Install Lua 5.4 (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install lua
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$(brew --prefix)/bin/lua" "$RUNNER_TEMP/bin/lua5.4"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run plugin checks and tests
         shell: bash
         run: |
@@ -26,16 +51,28 @@ jobs:
   lint:
     name: Shell & workflow lint
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - name: Run shellcheck
         shell: bash
         run: |
           set -euo pipefail
-          shellcheck .github/scripts/*.sh
-      - name: Install and run actionlint
+          shellcheck .github/scripts/*.sh install.sh
+      - name: Cache actionlint
+        id: cache-actionlint
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/actionlint
+          key: actionlint-v1.7.7-${{ runner.os }}
+      - name: Install actionlint
+        if: steps.cache-actionlint.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          go install github.com/rhysd/actionlint/cmd/actionlint@latest
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Run actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
           "$(go env GOPATH)/bin/actionlint"

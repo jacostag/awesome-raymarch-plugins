@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a broken or misbehaving plugin
+labels: [bug]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin name
+      placeholder: e.g. obsidian, window, run
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (Wayland)
+        - Linux (X11)
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: de
+    attributes:
+      label: Desktop Environment / Window Manager
+      placeholder: e.g. KDE Plasma 6, Hyprland, Niri, GNOME, macOS 15
+  - type: input
+    id: raymarch-version
+    attributes:
+      label: Raymarch version / commit
+      placeholder: e.g. port/linux-blood commit or macOS release
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include steps to reproduce and any error output from `raymarch --check`.
+    validations:
+      required: true
