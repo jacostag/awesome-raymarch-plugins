@@ -1,15 +1,20 @@
 --[[raymarch
 name = "Obsidian"
-description = "Open Obsidian vaults, create notes, and append to today's daily note"
+description = "Fuzzy-search Obsidian vaults and notes, create notes, and append to today's daily note"
 symbol = "note.text"
 
 [commands.list]
-name = "Obsidian: Vaults & Actions"
-description = "Open a vault or manage daily notes"
+name = "Obsidian: Vaults & Notes"
+description = "Fuzzy-search vaults and markdown notes"
 output = "items"
 
 [commands.open_vault]
 name = "Obsidian: Open Vault"
+output = "hide"
+hidden = true
+
+[commands.open_note]
+name = "Obsidian: Open Note"
 output = "hide"
 hidden = true
 
@@ -53,6 +58,58 @@ local function url_encode(s)
     return (s:gsub("[^A-Za-z0-9%-_%.~]", function(c)
         return string.format("%%%02X", c:byte())
     end))
+end
+
+local function fuzzy_score(query, text)
+    local q = trim(query):lower()
+    if q == "" then return 1 end
+    local t = (text or ""):lower()
+    local sub_pos = t:find(q, 1, true)
+    if sub_pos then
+        local bonus = (sub_pos == 1) and 50 or (t:sub(sub_pos - 1, sub_pos - 1):match("[%s%p]") and 30 or 10)
+        return 100 + bonus - math.min(sub_pos, 40)
+    end
+    local qi, qlen, score, last = 1, #q, 0, 0
+    for ti = 1, #t do
+        if t:sub(ti, ti) == q:sub(qi, qi) then
+            score = score + 10
+            if ti == last + 1 then score = score + 15 end
+            if ti == 1 or t:sub(ti - 1, ti - 1):match("[%s%p]") then score = score + 12 end
+            last = ti
+            qi = qi + 1
+            if qi > qlen then return score end
+        end
+    end
+    return nil
+end
+
+local function list_notes(vaults, api)
+    local notes = {}
+    for _, v in ipairs(vaults) do
+        local out = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -not -path "*/.*" -type f -name "*.md" 2>/dev/null; true', "_", v.path})
+        if out and out ~= "" then
+            local prefix = v.path:gsub("/+$", "") .. "/"
+            for line in out:gmatch("[^\r\n]+") do
+                local path = trim(line)
+                if path ~= "" then
+                    local rel = path:sub(1, #prefix) == prefix and path:sub(#prefix + 1) or path
+                    local title = (rel:match("([^/]+)$") or rel):gsub("%.md$", "")
+                    notes[#notes + 1] = {
+                        vault = v.name,
+                        path = path,
+                        rel = rel,
+                        title = title,
+                    }
+                end
+            end
+        end
+    end
+    table.sort(notes, function(a, b)
+        local ta, tb = a.title:lower(), b.title:lower()
+        if ta ~= tb then return ta < tb end
+        return a.rel:lower() < b.rel:lower()
+    end)
+    return notes
 end
 
 local function parse_obsidian_json(raw)
@@ -117,6 +174,13 @@ local function open_vault(query, api)
     return ""
 end
 
+local function open_note(query, api)
+    local path = trim(query)
+    assert(path ~= "" and not path:find("[%c]"), "Invalid note path")
+    launch_uri("obsidian://open?path=" .. url_encode(path), api)
+    return ""
+end
+
 local function new_note(query, api, env)
     local title = trim(query)
     assert(title ~= "" and not title:find("[%c]"), "Enter a note title")
@@ -147,9 +211,8 @@ local function append_note(query, api, env)
 end
 
 local function list_items(query, api, env)
-    local q = trim(query):lower()
+    local q = trim(query)
     local vaults = load_vaults(api, env)
-    local rows = {}
     if #vaults == 0 then
         return {
             {
@@ -159,26 +222,67 @@ local function list_items(query, api, env)
             },
         }
     end
+
+    local scored = {}
     for _, v in ipairs(vaults) do
-        if q == "" or v.name:lower():find(q, 1, true) or v.path:lower():find(q, 1, true) then
-            rows[#rows + 1] = {
-                title = "Open Vault: " .. v.name,
-                detail = v.path,
-                symbol = "folder",
-                actions = {
-                    { title = "Open Vault", command = "plugin:obsidian:open_vault", query = v.name },
-                    { title = "Copy Path", copy = v.path },
+        local s = fuzzy_score(q, v.name .. " " .. v.path)
+        if s then
+            scored[#scored + 1] = {
+                score = (q == "") and 200 or s,
+                sort = v.name:lower(),
+                row = {
+                    title = "Open Vault: " .. v.name,
+                    detail = v.path,
+                    symbol = "folder",
+                    actions = {
+                        { title = "Open Vault", command = "plugin:obsidian:open_vault", query = v.name },
+                        { title = "Copy Path", copy = v.path },
+                    },
                 },
             }
         end
     end
+
+    for _, n in ipairs(list_notes(vaults, api)) do
+        local s = fuzzy_score(q, n.title .. " " .. n.rel .. " " .. n.vault)
+        if s then
+            scored[#scored + 1] = {
+                score = s,
+                sort = n.title:lower(),
+                row = {
+                    title = n.title,
+                    detail = n.vault .. " · " .. n.rel,
+                    symbol = "note.text",
+                    actions = {
+                        { title = "Open Note", command = "plugin:obsidian:open_note", query = n.path },
+                        { title = "Copy Path", copy = n.path },
+                        { title = "Open Vault", command = "plugin:obsidian:open_vault", query = n.vault },
+                    },
+                },
+            }
+        end
+    end
+
+    table.sort(scored, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return a.sort < b.sort
+    end)
+
+    local rows = {}
+    local limit = math.min(#scored, 200)
+    for i = 1, limit do rows[i] = scored[i].row end
     return rows
 end
 
 return {
     list = list_items,
     open_vault = open_vault,
+    open_note = open_note,
     new_note = new_note,
     append_note = append_note,
-    _internal = { parse_obsidian_json = parse_obsidian_json },
+    _internal = {
+        parse_obsidian_json = parse_obsidian_json,
+        fuzzy_score = fuzzy_score,
+        list_notes = list_notes,
+    },
 }
