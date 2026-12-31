@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install Lua 5.4
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4
       - name: Run plugin checks and tests
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Run shellcheck
         shell: bash
         run: |
@@ -47,7 +47,7 @@ jobs:
           shellcheck .github/scripts/*.sh install.sh
       - name: Cache actionlint
         id: cache-actionlint
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/go/bin/actionlint
           key: actionlint-v1.7.7-${{ runner.os }}
