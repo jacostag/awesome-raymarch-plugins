@@ -38,12 +38,16 @@ assert(same_argv(internal.build_action_argv("volume_up", wp_api), {"wpctl", "set
 local pa_api = { os = "linux", has_exec = function(n) return n == "pactl" end, exec = function() return "" end }
 assert(same_argv(internal.build_action_argv("mic_mute_toggle", pa_api), {"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"}))
 
+local sources = internal.parse_wpctl_sources(wp_sample)
+assert(#sources == 1 and sources[1].id == "53" and sources[1].active == true)
+
 local mac_api = { os = "macos", has_exec = function(n) return n == "osascript" or n == "SwitchAudioSource" end, exec = function() return "" end }
-assert(same_argv(internal.build_action_argv("set_sink", mac_api, "Headphones"), {"SwitchAudioSource", "-s", "Headphones"}))
+assert(same_argv(internal.build_action_argv("set_sink", mac_api, "Headphones"), {"SwitchAudioSource", "-t", "output", "-s", "Headphones"}))
+assert(same_argv(internal.build_action_argv("set_source", mac_api, "Mic"), {"SwitchAudioSource", "-t", "input", "-s", "Mic"}))
 assert(internal.build_action_argv("mute_toggle", mac_api)[1] == "osascript")
 
 local rows = plugin.list("", wp_api)
-assert(#rows == 6)
+assert(#rows == 7)
 
 assert(os.execute("RAYMARCH_LUA_FILE='plugins/audio/init.lua' RAYMARCH_COMMAND_ID='plugin:audio:list' RAYMARCH_CHECK=1 lua5.4 lua/runner.lua < plugins/audio/init.lua"))
 print("audio_test.lua: ok")

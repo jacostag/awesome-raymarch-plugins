@@ -68,7 +68,11 @@ local proc_rows = p_procs.list("foo", {exec = function()
 end})
 assert(#proc_rows == 1 and proc_rows[1].title == "foo")
 assert(proc_rows[1].actions[2].command == "plugin:macos-procs:kill")
+assert(proc_rows[1].actions[3].command == "plugin:macos-procs:kill_force")
 assert(not pcall(p_procs.kill, "-1", {exec = function() return "" end}))
+local kill_argv
+p_procs.kill_force("10", {exec = function(argv) kill_argv = argv; return "" end})
+assert(kill_argv[1] == "kill" and kill_argv[2] == "-KILL" and kill_argv[4] == "10")
 
 local p_td = assert(dofile("plugins/taildrop/send.lua"))
 local td_rows = p_td.list("", {exec = function()
@@ -109,6 +113,11 @@ local w_rows = p_words.search("fast", {exec = function(argv)
     return "Sense 1\n       => swift, quick\n"
 end})
 assert(#w_rows == 2 and w_rows[1].title == "swift" and w_rows[2].title == "quick")
+local dm_rows = p_words.search("fast", {exec = function(argv)
+    if argv[1] == "sh" then return argv[3]:find("curl", 1, true) and "" or nil end
+    return '[{"word":"rapid","score":100},{"word":"brisk","score":90}]'
+end})
+assert(#dm_rows == 2 and dm_rows[1].title == "rapid" and dm_rows[2].title == "brisk")
 
 local p_herdr = assert(dofile("plugins/herdr/agents.lua"))
 local h_rows = p_herdr.browse("", {exec = function(argv)

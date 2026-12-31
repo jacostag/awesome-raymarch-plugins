@@ -1,6 +1,6 @@
 --[[raymarch
 name = "Synonyms"
-description = "Look up synonyms via WordNet or dictd"
+description = "Look up synonyms via WordNet, dictd, or Datamuse API"
 symbol = "text.book.closed"
 
 [commands.search]
@@ -89,20 +89,50 @@ local function parse_dict(raw)
     return senses
 end
 
+local function url_encode(s)
+    return (s:gsub("[^A-Za-z0-9%-_%.~]", function(c)
+        return string.format("%%%02X", c:byte())
+    end))
+end
+
+local function parse_datamuse(raw)
+    local items = {}
+    for word in (raw or ""):gmatch('"word"%s*:%s*"([^"\\]+)"') do
+        local term = clean(word)
+        if term ~= "" then
+            items[#items + 1] = { sense = 1, text = term }
+        end
+    end
+    return items
+end
+
 local function search_synonyms(query, api)
     local word = (query or ""):match("^%s*(.-)%s*$")
     assert(word ~= "" and not word:match("^%-") and not word:find("[%c]"), "Enter a word")
-    local senses = {}
+    local encoded = url_encode(word)
+    local browser_url = "https://www.thesaurus.com/browse/" .. encoded
+    local items
     if api.exec({"sh", "-c", "command -v wn >/dev/null 2>&1"}) ~= nil then
         local raw = api.exec({"wn", word, "-synsn", "-synsa", "-synsv", "-synsr"})
-        senses = parse_wordnet(raw)
+        items = choices(parse_wordnet(raw))
     elseif api.exec({"sh", "-c", "command -v dict >/dev/null 2>&1"}) ~= nil then
         local raw = api.exec({"dict", "-d", "moby-thesaurus", "--", word})
-        senses = parse_dict(raw)
+        items = choices(parse_dict(raw))
+    elseif api.exec({"sh", "-c", "command -v curl >/dev/null 2>&1"}) ~= nil then
+        local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--", "https://api.datamuse.com/words?rel_syn=" .. encoded .. "&max=30"})
+        items = parse_datamuse(raw)
     else
-        error("Install wordnet (wn) or dictd (dict) to look up synonyms")
+        return {
+            {
+                title = "Open thesaurus for \"" .. word .. "\"",
+                detail = "Install wn, dict, or curl for inline synonyms",
+                url = browser_url,
+                actions = {
+                    { title = "Open in Browser", url = browser_url },
+                },
+            },
+        }
     end
-    local items = choices(senses)
     local rows = {}
     for i, c in ipairs(items) do
         rows[i] = {
@@ -110,10 +140,25 @@ local function search_synonyms(query, api)
             detail = "sense " .. tostring(c.sense),
             actions = {
                 { title = "Copy", copy = c.text },
+                { title = "Open Thesaurus", url = browser_url },
             }
+        }
+    end
+    if #rows == 0 then
+        rows[1] = {
+            title = "No synonyms found for \"" .. word .. "\"",
+            detail = "Open in Thesaurus.com",
+            url = browser_url,
+            actions = { { title = "Open in Browser", url = browser_url } },
         }
     end
     return rows
 end
 
-return { choices = choices, search = search_synonyms, _parse_wordnet = parse_wordnet, _parse_dict = parse_dict }
+return {
+    choices = choices,
+    search = search_synonyms,
+    _parse_wordnet = parse_wordnet,
+    _parse_dict = parse_dict,
+    _parse_datamuse = parse_datamuse,
+}

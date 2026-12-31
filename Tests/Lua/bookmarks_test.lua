@@ -36,6 +36,10 @@ assert(#ff == 1 and ff[1].title == "Raymarch" and ff[1].browser == "Firefox")
 -- Rejects invalid URLs on open.
 assert(not pcall(plugin.open, "javascript:alert(1)", { os = "linux", has_exec = function() return true end, exec = function() return "" end }))
 
+-- CDP tabs parsing.
+local tabs = internal.parse_cdp_tabs('[{"type":"page","title":"Docs","url":"https://example.com"},{"type":"background_page","title":"BG","url":"https://bg.com"}]')
+assert(#tabs == 1 and tabs[1].title == "Docs")
+
 -- Runner syntax check.
 assert(os.execute("RAYMARCH_LUA_FILE='plugins/bookmarks/init.lua' RAYMARCH_COMMAND_ID='plugin:bookmarks:list' RAYMARCH_CHECK=1 lua5.4 lua/runner.lua < plugins/bookmarks/init.lua"))
 

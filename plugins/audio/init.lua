@@ -13,6 +13,11 @@ name = "Audio: Set Output"
 output = "notify"
 hidden = true
 
+[commands.set_source]
+name = "Audio: Set Input"
+output = "notify"
+hidden = true
+
 [commands.mute_toggle]
 name = "Audio: Toggle Mute"
 description = "Mute or unmute the default audio output"
@@ -55,31 +60,40 @@ local function valid_sink_id(id)
         and id:match("^[A-Za-z0-9_.:%-]+$") ~= nil
 end
 
-local function parse_wpctl_sinks(text)
-    local sinks = {}
-    local in_audio, in_sinks = false, false
+local function parse_wpctl_section(text, section_name)
+    local items = {}
+    local in_audio, in_sec = false, false
+    local header = section_name .. ":%s*$"
     for line in (text or ""):gmatch("[^\r\n]+") do
         if line:match("^Audio") then
-            in_audio, in_sinks = true, false
+            in_audio, in_sec = true, false
         elseif line:match("^Video") or line:match("^Settings") then
-            in_audio, in_sinks = false, false
+            in_audio, in_sec = false, false
         elseif in_audio then
-            if line:match("Sinks:%s*$") then
-                in_sinks = true
-            elseif in_sinks and (line:match("Sources:%s*$") or line:match("Filters:%s*$") or line:match("Streams:%s*$")) then
-                in_sinks = false
-            elseif in_sinks then
+            if line:match(header) then
+                in_sec = true
+            elseif in_sec and (line:match("Sinks:%s*$") or line:match("Sources:%s*$") or line:match("Filters:%s*$") or line:match("Streams:%s*$")) then
+                in_sec = false
+            elseif in_sec then
                 local star, id, rest = line:match("(%*?)%s*(%d+)%.%s+(.+)$")
                 if id and rest then
                     local name = trim(rest:gsub("%s*%[vol:.*$", ""))
                     local vol = rest:match("%[vol:%s*([0-9.]+)")
                     local pct = vol and tostring(math.floor(tonumber(vol) * 100 + 0.5)) .. "%" or nil
-                    sinks[#sinks + 1] = { id = id, name = name, active = star == "*", vol = pct }
+                    items[#items + 1] = { id = id, name = name, active = star == "*", vol = pct }
                 end
             end
         end
     end
-    return sinks
+    return items
+end
+
+local function parse_wpctl_sinks(text)
+    return parse_wpctl_section(text, "Sinks")
+end
+
+local function parse_wpctl_sources(text)
+    return parse_wpctl_section(text, "Sources")
 end
 
 local function parse_pactl_sinks(text, default_name)
@@ -95,12 +109,13 @@ end
 
 local function build_action_argv(action, api, sink_id)
     if is_macos(api) then
-        if action == "set_sink" then
+        if action == "set_sink" or action == "set_source" then
             if not valid_sink_id(sink_id) then return nil, "Invalid audio device" end
             if has_exec("SwitchAudioSource", api) then
-                return {"SwitchAudioSource", "-s", sink_id}
+                local dev_type = action == "set_source" and "input" or "output"
+                return {"SwitchAudioSource", "-t", dev_type, "-s", sink_id}
             end
-            return nil, "Install SwitchAudioSource to switch macOS audio outputs"
+            return nil, "Install SwitchAudioSource to switch macOS audio devices"
         end
         if not has_exec("osascript", api) then return nil, "osascript not found" end
         local scripts = {
@@ -118,8 +133,8 @@ local function build_action_argv(action, api, sink_id)
     end
 
     if has_exec("wpctl", api) then
-        if action == "set_sink" then
-            if not sink_id or not sink_id:match("^%d+$") then return nil, "Invalid wpctl sink ID" end
+        if action == "set_sink" or action == "set_source" then
+            if not sink_id or not sink_id:match("^%d+$") then return nil, "Invalid wpctl device ID" end
             return {"wpctl", "set-default", sink_id}
         end
         local map = {
@@ -136,6 +151,10 @@ local function build_action_argv(action, api, sink_id)
             if not valid_sink_id(sink_id) then return nil, "Invalid pactl sink" end
             return {"pactl", "set-default-sink", "--", sink_id}
         end
+        if action == "set_source" then
+            if not valid_sink_id(sink_id) then return nil, "Invalid pactl source" end
+            return {"pactl", "set-default-source", "--", sink_id}
+        end
         local map = {
             mute_toggle = {"pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"},
             mic_mute_toggle = {"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"},
@@ -148,11 +167,12 @@ local function build_action_argv(action, api, sink_id)
     return nil, "No audio backend found (need wpctl, pactl, or osascript)"
 end
 
-local function list_sinks(api)
+local function list_devices(api, kind)
+    local is_input = kind == "input"
     if is_macos(api) then
         if has_exec("SwitchAudioSource", api) then
-            local cur = trim(api.exec({"SwitchAudioSource", "-c"}))
-            local raw = api.exec({"SwitchAudioSource", "-a", "-t", "output"}) or ""
+            local cur = trim(api.exec({"SwitchAudioSource", "-t", is_input and "input" or "output", "-c"}))
+            local raw = api.exec({"SwitchAudioSource", "-a", "-t", is_input and "input" or "output"}) or ""
             local out = {}
             for line in raw:gmatch("[^\r\n]+") do
                 local name = trim(line)
@@ -163,11 +183,12 @@ local function list_sinks(api)
         return {}
     end
     if has_exec("wpctl", api) then
-        return parse_wpctl_sinks(api.exec({"wpctl", "status"}) or "")
+        local status = api.exec({"wpctl", "status"}) or ""
+        return is_input and parse_wpctl_sources(status) or parse_wpctl_sinks(status)
     end
     if has_exec("pactl", api) then
-        local def = trim(api.exec({"pactl", "get-default-sink"}))
-        return parse_pactl_sinks(api.exec({"pactl", "list", "short", "sinks"}) or "", def)
+        local def = trim(api.exec({"pactl", is_input and "get-default-source" or "get-default-sink"}))
+        return parse_pactl_sinks(api.exec({"pactl", "list", "short", is_input and "sources" or "sinks"}) or "", def)
     end
     return {}
 end
@@ -191,7 +212,7 @@ local function list_items(query, api)
             }
         end
     end
-    for _, s in ipairs(list_sinks(api)) do
+    for _, s in ipairs(list_devices(api, "output")) do
         local title = (s.active and "● " or "") .. s.name
         local detail = (s.active and "Active output" or "Output sink") .. (s.vol and (" · " .. s.vol) or "")
         if q == "" or title:lower():find(q, 1, true) or detail:lower():find(q, 1, true) then
@@ -200,6 +221,18 @@ local function list_items(query, api)
                 detail = detail,
                 symbol = "speaker.wave.2",
                 actions = { { title = "Set Output", command = "plugin:audio:set_sink", query = s.id } },
+            }
+        end
+    end
+    for _, s in ipairs(list_devices(api, "input")) do
+        local title = (s.active and "● " or "") .. s.name
+        local detail = (s.active and "Active input (mic)" or "Input source (mic)") .. (s.vol and (" · " .. s.vol) or "")
+        if q == "" or title:lower():find(q, 1, true) or detail:lower():find(q, 1, true) then
+            rows[#rows + 1] = {
+                title = title,
+                detail = detail,
+                symbol = "mic",
+                actions = { { title = "Set Input", command = "plugin:audio:set_source", query = s.id } },
             }
         end
     end
@@ -217,12 +250,14 @@ end
 return {
     list = list_items,
     set_sink = function(q, api) return run_action("set_sink", api, trim(q), "Switched audio output") end,
+    set_source = function(q, api) return run_action("set_source", api, trim(q), "Switched audio input") end,
     mute_toggle = function(_, api) return run_action("mute_toggle", api, nil, "Toggled mute") end,
     mic_mute_toggle = function(_, api) return run_action("mic_mute_toggle", api, nil, "Toggled mic mute") end,
     volume_up = function(_, api) return run_action("volume_up", api, nil, "Volume +5%") end,
     volume_down = function(_, api) return run_action("volume_down", api, nil, "Volume -5%") end,
     _internal = {
         parse_wpctl_sinks = parse_wpctl_sinks,
+        parse_wpctl_sources = parse_wpctl_sources,
         parse_pactl_sinks = parse_pactl_sinks,
         build_action_argv = build_action_argv,
     },

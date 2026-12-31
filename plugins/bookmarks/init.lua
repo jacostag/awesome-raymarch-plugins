@@ -8,6 +8,16 @@ name = "Bookmarks: Search"
 description = "Search bookmarks across installed browsers"
 output = "items"
 
+[commands.history]
+name = "Bookmarks: History"
+description = "Search recent browser history across installed browsers"
+output = "items"
+
+[commands.tabs]
+name = "Bookmarks: Open Tabs"
+description = "List open browser tabs (macOS AppleScript or Chromium CDP)"
+output = "items"
+
 [commands.open]
 name = "Bookmarks: Open"
 output = "hide"
@@ -282,6 +292,136 @@ local function list_bookmarks(query, api, env)
     return rows
 end
 
+local function load_history(api, env)
+    local chrom_dirs, ff_dirs = browser_sources(api, env)
+    local items, seen = {}, {}
+    local function add_all(list)
+        for _, bm in ipairs(list) do
+            if not seen[bm.url] then
+                seen[bm.url] = true
+                items[#items + 1] = bm
+            end
+        end
+    end
+
+    if has_exec("sqlite3", api) then
+        local q_chrom = "SELECT COALESCE(title,''), url FROM urls WHERE url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT 100;"
+        for _, src in ipairs(chrom_dirs) do
+            local raw = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -maxdepth 2 -type f -name History; true', "_", src.dir}) or ""
+            for db in raw:gmatch("[^\r\n]+") do
+                local sh = 'tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT; '
+                    .. 'cp "$1" "$tmp/History" 2>/dev/null || exit 0; '
+                    .. 'sqlite3 -readonly -separator "$(printf \'\\t\')" "$tmp/History" "$2" 2>/dev/null || true'
+                local tsv = api.exec({"sh", "-c", sh, "_", db, q_chrom}) or ""
+                add_all(parse_firefox_tsv(tsv, src.name))
+            end
+        end
+        local q_ff = "SELECT COALESCE(title,''), url FROM moz_places WHERE url LIKE 'http%' AND last_visit_date IS NOT NULL ORDER BY last_visit_date DESC LIMIT 100;"
+        for _, src in ipairs(ff_dirs) do
+            local raw = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -maxdepth 2 -type f -name places.sqlite; true', "_", src.dir}) or ""
+            for db in raw:gmatch("[^\r\n]+") do
+                local sh = 'tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT; '
+                    .. 'cp "$1" "$tmp/places.sqlite" 2>/dev/null || exit 0; '
+                    .. '[ -f "$1-wal" ] && cp "$1-wal" "$tmp/places.sqlite-wal" 2>/dev/null || true; '
+                    .. '[ -f "$1-shm" ] && cp "$1-shm" "$tmp/places.sqlite-shm" 2>/dev/null || true; '
+                    .. 'sqlite3 -readonly -separator "$(printf \'\\t\')" "$tmp/places.sqlite" "$2" 2>/dev/null || true'
+                local tsv = api.exec({"sh", "-c", sh, "_", db, q_ff}) or ""
+                add_all(parse_firefox_tsv(tsv, src.name))
+            end
+        end
+    end
+    return items
+end
+
+local function list_history(query, api, env)
+    local q = trim(query):lower()
+    local rows = {}
+    for _, bm in ipairs(load_history(api, env)) do
+        if q == "" or bm.title:lower():find(q, 1, true) or bm.url:lower():find(q, 1, true) or bm.browser:lower():find(q, 1, true) then
+            rows[#rows + 1] = {
+                title = bm.title,
+                detail = bm.browser .. " history · " .. bm.url,
+                symbol = "clock",
+                actions = {
+                    { title = "Open", command = "plugin:bookmarks:open", query = bm.url },
+                    { title = "Copy URL", copy = bm.url },
+                },
+            }
+            if #rows >= MAX_ITEMS then break end
+        end
+    end
+    return rows
+end
+
+local function parse_cdp_tabs(raw)
+    local ok, data = pcall(decode_json, raw or "")
+    if not ok or type(data) ~= "table" then return {} end
+    local out = {}
+    for _, t in ipairs(data) do
+        if type(t) == "table" and t.type == "page" and valid_url(t.url) then
+            local title = trim(t.title or "")
+            out[#out + 1] = { title = title ~= "" and title or t.url, url = t.url, browser = "Chromium" }
+        end
+    end
+    return out
+end
+
+local function list_tabs(query, api)
+    local q = trim(query):lower()
+    local items = {}
+    if is_macos(api) and has_exec("osascript", api) then
+        local script = [[
+set out to ""
+repeat with b in {"Google Chrome", "Brave Browser", "Chromium"}
+  if application b is running then
+    tell application b
+      repeat with w in windows
+        repeat with t in tabs of w
+          set out to out & (title of t) & "\t" & (URL of t) & "\n"
+        end repeat
+      end repeat
+    end tell
+  end if
+end repeat
+return out]]
+        local tsv = api.exec({"osascript", "-e", script}) or ""
+        for _, t in ipairs(parse_firefox_tsv(tsv, "Browser")) do
+            items[#items + 1] = t
+        end
+    elseif has_exec("curl", api) then
+        local raw = api.exec({"curl", "-fsSL", "--max-time", "2", "http://127.0.0.1:9222/json/list"}) or ""
+        items = parse_cdp_tabs(raw)
+    end
+    if #items == 0 then
+        return {
+            {
+                title = "No live tabs detected",
+                detail = "Start Chromium/Chrome with --remote-debugging-port=9222 (or use macOS)",
+                symbol = "macwindow",
+                actions = {
+                    { title = "Copy flag", copy = "--remote-debugging-port=9222" },
+                },
+            },
+        }
+    end
+    local rows = {}
+    for _, t in ipairs(items) do
+        if q == "" or t.title:lower():find(q, 1, true) or t.url:lower():find(q, 1, true) then
+            rows[#rows + 1] = {
+                title = t.title,
+                detail = t.browser .. " tab · " .. t.url,
+                symbol = "macwindow",
+                actions = {
+                    { title = "Open", command = "plugin:bookmarks:open", query = t.url },
+                    { title = "Copy URL", copy = t.url },
+                },
+            }
+            if #rows >= MAX_ITEMS then break end
+        end
+    end
+    return rows
+end
+
 local function open_url(query, api)
     local url = trim(query)
     assert(valid_url(url), "Invalid URL (only http/https supported)")
@@ -296,10 +436,13 @@ end
 
 return {
     list = list_bookmarks,
+    history = list_history,
+    tabs = list_tabs,
     open = open_url,
     _internal = {
         valid_url = valid_url,
         parse_chromium_json = parse_chromium_json,
         parse_firefox_tsv = parse_firefox_tsv,
+        parse_cdp_tabs = parse_cdp_tabs,
     },
 }

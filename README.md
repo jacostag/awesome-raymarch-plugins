@@ -47,22 +47,31 @@ Each plugin is clearly marked by where it runs:
 | [`calendar`](plugins/calendar/init.lua) | **Both** | Show the next 3 upcoming calendar events | macOS: `osascript` (Calendar.app) or `icalBuddy` · Linux/KDE: `khal` or `.ics` files | Reads `RAYMARCH_CALENDAR_ICS` or `~/.config/raymarch/calendar.conf` plus KOrganizer dirs |
 | [`wallpaper`](plugins/wallpaper/init.lua) | **Both** | Browse wallpapers, set a direct image path, or pick a random wallpaper | KDE: `plasma-apply-wallpaperimage` · GNOME: `gsettings` · Wayland: `swww`/`hyprctl` · X11: `feh` · macOS: `osascript` | Reads `RAYMARCH_WALLPAPER_DIRS` or `~/.config/raymarch/wallpapers.conf` |
 | [`zoxide`](plugins/zoxide/init.lua) | **Both** | Search folders from `zoxide query -l`; open in file manager, terminal, copy path, or editor | `zoxide` · Linux: `xdg-open` + terminal/editor · macOS: `open` | Checks `TERMINAL`/`VISUAL`/`EDITOR` then installed defaults |
-| [`bookmarks`](plugins/bookmarks/init.lua) | **Both** | Search and open browser bookmarks (Chrome, Brave, Chromium, Firefox, Zen) | `sqlite3` (for Firefox/Zen `places.sqlite`) · Linux: `xdg-open` · macOS: `open` | Copies live SQLite DB to temp before reading |
+| [`bookmarks`](plugins/bookmarks/init.lua) | **Both** | Search and open browser bookmarks, recent history, and open tabs (Chrome, Brave, Chromium, Firefox, Zen) | `sqlite3` (history/Firefox) · `curl` (CDP tabs) · Linux: `xdg-open` · macOS: `open`/`osascript` | Copies live SQLite DB to temp before reading |
 | [`ssh`](plugins/ssh/init.lua) | **Both** | Search `~/.ssh/config` and `known_hosts` and connect in a terminal | `ssh` + terminal emulator | Skips wildcards and hashed `known_hosts` entries |
 | [`snippets`](plugins/snippets/init.lua) | **Both** | Search, copy, save from clipboard, and delete text snippets | None required (`wl-paste`/`xclip`/`pbpaste` for clipboard) | Reads `~/.config/raymarch/snippets/*.{txt,md}` and `snippets.json` |
-| [`audio`](plugins/audio/init.lua) | **Both** | Switch audio outputs, toggle output/mic mute, and adjust volume ±5% | Linux: `wpctl` or `pactl` · macOS: `SwitchAudioSource` / `osascript` | Runtime OS dispatch |
+| [`audio`](plugins/audio/init.lua) | **Both** | Switch audio outputs and microphone inputs, toggle output/mic mute, and adjust volume ±5% | Linux: `wpctl` or `pactl` · macOS: `SwitchAudioSource` / `osascript` | Runtime OS dispatch |
 | [`timer`](plugins/timer/init.lua) | **Both** | Start preset or custom countdown/Pomodoro timers and cancel active ones | Linux: `notify-send` · macOS: `osascript` | PID state files in `$XDG_RUNTIME_DIR/raymarch-timers` |
 | [`repos`](plugins/repos/init.lua) | **Both** | Search local git repos with branch/dirty status; open in terminal, editor, or folder | `git` + terminal/editor | Reads `RAYMARCH_REPO_DIRS` or `~/.config/raymarch/repos.conf` |
 | [`docker`](plugins/docker/init.lua) | **Both** | List containers; start, stop, restart, view logs, or copy ID | `docker` or `podman` | Auto-detects `docker` then `podman` |
 | [`screenshot`](plugins/screenshot/init.lua) | **Both** | Capture area, active window, or full screen (saves PNG and copies to clipboard) | KDE: `spectacle` · Wayland: `grim`+`slurp` · GNOME: `gnome-screenshot` · macOS: `screencapture` | Saves to `~/Pictures/Screenshots/` |
+| [`caffeinate`](plugins/caffeinate/init.lua) | **Both** | Prevent system sleep or idle for 15m/30m/1h/2h or indefinitely | Linux: `systemd-inhibit` · macOS: `caffeinate` | PID state in `$XDG_RUNTIME_DIR/raymarch-caffeinate.pid` |
+| [`window`](plugins/window/init.lua) | **Both** | Switch open windows and virtual desktops/workspaces | KDE: `qdbus6` · Hyprland: `hyprctl` · Sway: `swaymsg` · X11: `wmctrl` · macOS: `yabai`/`osascript` | Auto-detects active backend |
+| [`spotify`](plugins/spotify/init.lua) | **Both** | Control Spotify playback (play/pause, skip, seek, volume) and show now playing | Linux: `playerctl` or MPRIS `qdbus6`/`qdbus` · macOS: `osascript` | Leaves macOS [`play_pause.lua`](plugins/spotify/play_pause.lua) untouched |
+| [`translate`](plugins/translate/init.lua) | **Both** | Translate text via Google Translate with inline target syntax (`es: hello`, `en>fr hi`) | `curl` (optional; falls back to browser) | Default target in `~/.config/raymarch/translate.conf` (fallback `en`) |
+| [`define`](plugins/define/init.lua) | **Both** | Look up English word definitions with phonetics and examples | `curl` (optional; falls back to Wiktionary) | Uses `api.dictionaryapi.dev` |
+| [`calc`](plugins/calc/init.lua) | **Both** | Safe pure-Lua math evaluator, unit converter, and live currency converter | `curl` (optional for FX) | Caches `frankfurter.app` rates 12h with offline fallback |
+| [`obsidian`](plugins/obsidian/init.lua) | **Both** | Open Obsidian vaults, create new notes, and append timestamped lines to today's daily note | Obsidian app | Reads `obsidian.json` and optional `~/.config/raymarch/obsidian.conf` |
+| [`slack`](plugins/slack/init.lua) | **Both** | Quick-jump to Slack channels, DMs, unreads, and search | Linux: `xdg-open` · macOS: `open` | Favorites in `~/.config/raymarch/slack.conf` (`Name \| slack://...`) |
+| [`teams`](plugins/teams/init.lua) | **Both** | Quick-jump to Microsoft Teams chats, calendar, activity, and calls | Linux: `xdg-open` · macOS: `open` | Favorites in `~/.config/raymarch/teams.conf` (`Name \| msteams://...`) |
 | [`downloads/show_last.lua`](plugins/downloads/show_last.lua) | **Both** | Open your newest completed download or browse recent downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`downloads/show_last_media.lua`](plugins/downloads/show_last_media.lua) | **Both** | Browse recent images and videos in Downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`pdf/open.lua`](plugins/pdf/open.lua) | **Both** | Browse and open recent PDFs from Documents and Downloads | Linux: `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`wifi/join.lua`](plugins/wifi/join.lua) | **Both** | List nearby Wi-Fi networks and connect to one | Linux: `nmcli` (NetworkManager) · macOS: built-in | Dual-mode |
-| [`words/synonym_search.lua`](plugins/words/synonym_search.lua) | **Both** | Look up synonyms for a word | Linux: `wn` (WordNet) or `dict` (`moby-thesaurus`) · macOS: built-in | Dual-mode |
+| [`words/synonym_search.lua`](plugins/words/synonym_search.lua) | **Both** | Look up synonyms for a word | Linux: `wn`, `dict`, or `curl` (Datamuse API fallback) · macOS: built-in | Dual-mode |
 | [`herdr/agents.lua`](plugins/herdr/agents.lua) | **Both** | List and focus live Herdr coding agents | `hc`, `herdr-app` | Dual-mode |
 | [`macos/ports.lua`](plugins/macos/ports.lua) | **Both** | List local listening TCP ports and copy the port number | `lsof` | Dual-mode (Linux uses `lsof -F0fpcPn`) |
-| [`macos/procs.lua`](plugins/macos/procs.lua) | **Both** | List running processes sorted by CPU usage and terminate with confirmation | `ps`, `kill` | Dual-mode |
+| [`macos/procs.lua`](plugins/macos/procs.lua) | **Both** | List running processes sorted by CPU usage; copy PID, `SIGTERM`, or `SIGKILL` with confirmation | `ps`, `kill` | Dual-mode |
 | [`taildrop/send.lua`](plugins/taildrop/send.lua) | **Both** | List Taildrop-capable Tailscale devices | `tailscale` | Dual-mode |
 | [`bluetooth/devices.lua`](plugins/bluetooth/devices.lua) | **Partial** | Ranks paired Bluetooth devices; battery parser expects macOS output | macOS: `system_profiler` | No Linux header yet; `list()` logic is pure Lua |
 | [`rex/agents.lua`](plugins/rex/agents.lua) | **Partial** | Rex session/terminal/agent helpers | `rex` | No Linux header yet; `client()` filters `platform == "macos"` |
@@ -230,6 +239,15 @@ lua5.4 Tests/Lua/timer_test.lua
 lua5.4 Tests/Lua/repos_test.lua
 lua5.4 Tests/Lua/docker_test.lua
 lua5.4 Tests/Lua/screenshot_test.lua
+lua5.4 Tests/Lua/caffeinate_test.lua
+lua5.4 Tests/Lua/window_test.lua
+lua5.4 Tests/Lua/spotify_test.lua
+lua5.4 Tests/Lua/translate_test.lua
+lua5.4 Tests/Lua/define_test.lua
+lua5.4 Tests/Lua/calc_test.lua
+lua5.4 Tests/Lua/obsidian_test.lua
+lua5.4 Tests/Lua/slack_test.lua
+lua5.4 Tests/Lua/teams_test.lua
 ```
 
 ## AI Agent Skills

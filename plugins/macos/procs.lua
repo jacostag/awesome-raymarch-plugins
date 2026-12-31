@@ -14,6 +14,13 @@ description = "Send SIGTERM to a process by PID"
 output = "notify"
 confirm = true
 hidden = true
+
+[commands.kill_force]
+name = "Processes: Force Kill"
+description = "Send SIGKILL to a process by PID"
+output = "notify"
+confirm = true
+hidden = true
 ]]
 -- Parse C-locale ps snapshots, rank by CPU use and search by process name or PID.
 local function parse(input)
@@ -65,6 +72,7 @@ local function list_items(query, api)
             actions = {
                 { title = "Copy PID", copy = pid },
                 { title = "Kill Process", command = "plugin:macos-procs:kill", query = pid },
+                { title = "Force Kill (SIGKILL)", command = "plugin:macos-procs:kill_force", query = pid },
             }
         }
     end
@@ -76,13 +84,25 @@ local function list_items(query, api)
     return out
 end
 
-local function kill_pid(query, api)
+local function parse_pid(query)
     local raw = (query or ""):match("^%s*(.-)%s*$")
     local pid = raw:match("^%d+$") and tonumber(raw) or nil
     assert(pid and pid > 0 and pid <= 2147483647, "Invalid PID: " .. raw)
-    local _, err = api.exec({"kill", "--", tostring(math.tointeger(pid))})
-    if err then error("Failed to kill PID " .. pid .. ": " .. err) end
-    return "Sent SIGTERM to PID " .. tostring(math.tointeger(pid))
+    return tostring(math.tointeger(pid))
 end
 
-return {parse = parse, filter = filter, list = list_items, kill = kill_pid}
+local function kill_pid(query, api)
+    local pid = parse_pid(query)
+    local _, err = api.exec({"kill", "--", pid})
+    if err then error("Failed to kill PID " .. pid .. ": " .. err) end
+    return "Sent SIGTERM to PID " .. pid
+end
+
+local function kill_force_pid(query, api)
+    local pid = parse_pid(query)
+    local _, err = api.exec({"kill", "-KILL", "--", pid})
+    if err then error("Failed to force kill PID " .. pid .. ": " .. err) end
+    return "Sent SIGKILL to PID " .. pid
+end
+
+return {parse = parse, filter = filter, list = list_items, kill = kill_pid, kill_force = kill_force_pid}
