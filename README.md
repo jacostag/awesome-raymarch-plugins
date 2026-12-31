@@ -40,6 +40,13 @@ Each plugin is clearly marked by where it runs:
 | [`kde-settings`](plugins/kde-settings/init.lua) | **Linux** | Search and open KDE System Settings modules directly | `kcmshell6`, `systemsettings` | **KDE Plasma 6** (lists modules with `QT_QPA_PLATFORM=offscreen`) |
 | [`plugins`](plugins/plugins/init.lua) | **Linux** | List discovered plugins and enable or disable them via `disabled-plugins.txt` | `mkdir` | Any Linux DE |
 | [`power`](plugins/power/init.lua) | **Linux** | Lock screen, log out, reboot, or power off (destructive actions ask for confirmation) | `qdbus6`/`qdbus`, `loginctl`, or `xdg-screensaver` | Best on **KDE Plasma**; falls back to systemd/`loginctl` and `xdg-screensaver` |
+| [`media`](plugins/media/init.lua) | **Both** | Control media playback (play, pause, play/pause, stop, rewind/forward 10s, next, previous) | Linux: `playerctl` or MPRIS D-Bus (`busctl`/`gdbus`/`qdbus6`) · macOS: `nowplaying-cli` / `osascript` | Runtime OS dispatch via `lua/runner.lua` |
+| [`onepassword`](plugins/onepassword/init.lua) | **Both** | List 1Password items and copy username or password on demand (never leaks secrets in list JSON) | `op` (1Password CLI) | Relies on desktop biometric/CLI session; opens terminal `op signin` if locked |
+| [`clipboard`](plugins/clipboard/init.lua) | **Both** | Browse, copy, favorite/pin, delete, and clear clipboard history | Linux KDE: `qdbus6`/`qdbus` (Klipper) · Linux other: `cliphist` or `wl-paste`/`xclip` · macOS: `pbpaste`/`pbcopy` | Favorites stored in `clipboard-favorites.json`; retains existing [`typewrite.lua`](plugins/clipboard/typewrite.lua) helper |
+| [`bitwarden`](plugins/bitwarden/init.lua) | **Both** | List Bitwarden logins and copy username or password on demand | `bw` (Bitwarden CLI) | Reads `BW_SESSION` or `~/.config/raymarch/bw-session` (mode `600`); opens terminal `bw login`/`unlock` |
+| [`calendar`](plugins/calendar/init.lua) | **Both** | Show the next 3 upcoming calendar events | macOS: `osascript` (Calendar.app) or `icalBuddy` · Linux/KDE: `khal` or `.ics` files | Reads `RAYMARCH_CALENDAR_ICS` or `~/.config/raymarch/calendar.conf` plus KOrganizer dirs |
+| [`wallpaper`](plugins/wallpaper/init.lua) | **Both** | Browse wallpapers, set a direct image path, or pick a random wallpaper | KDE: `plasma-apply-wallpaperimage` · GNOME: `gsettings` · Wayland: `swww`/`hyprctl` · X11: `feh` · macOS: `osascript` | Reads `RAYMARCH_WALLPAPER_DIRS` or `~/.config/raymarch/wallpapers.conf` |
+| [`zoxide`](plugins/zoxide/init.lua) | **Both** | Search folders from `zoxide query -l`; open in file manager, terminal, copy path, or editor | `zoxide` · Linux: `xdg-open` + terminal/editor · macOS: `open` | Checks `TERMINAL`/`VISUAL`/`EDITOR` then installed defaults |
 | [`downloads/show_last.lua`](plugins/downloads/show_last.lua) | **Both** | Open your newest completed download or browse recent downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`downloads/show_last_media.lua`](plugins/downloads/show_last_media.lua) | **Both** | Browse recent images and videos in Downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`pdf/open.lua`](plugins/pdf/open.lua) | **Both** | Browse and open recent PDFs from Documents and Downloads | Linux: `find`, `xdg-open` · macOS: built-in | Dual-mode |
@@ -51,7 +58,7 @@ Each plugin is clearly marked by where it runs:
 | [`taildrop/send.lua`](plugins/taildrop/send.lua) | **Both** | List Taildrop-capable Tailscale devices | `tailscale` | Dual-mode |
 | [`bluetooth/devices.lua`](plugins/bluetooth/devices.lua) | **Partial** | Ranks paired Bluetooth devices; battery parser expects macOS output | macOS: `system_profiler` | No Linux header yet; `list()` logic is pure Lua |
 | [`rex/agents.lua`](plugins/rex/agents.lua) | **Partial** | Rex session/terminal/agent helpers | `rex` | No Linux header yet; `client()` filters `platform == "macos"` |
-| [`clipboard/typewrite.lua`](plugins/clipboard/typewrite.lua) | **Partial** | Plans keystrokes per grapheme | macOS Accessibility | No Linux header yet; emits macOS virtual keycodes |
+| [`clipboard/typewrite.lua`](plugins/clipboard/typewrite.lua) | **Partial** | Plans keystrokes per grapheme | macOS Accessibility | Standalone helper alongside unified [`clipboard/init.lua`](plugins/clipboard/init.lua); emits macOS virtual keycodes |
 | [`brew`](plugins/brew/) | **macOS** | Homebrew install, uninstall, and upgrade helpers | `brew` | Bundled in `Raymarch.app` |
 | [`macos`](plugins/macos/) (`caffeinate`, `empty_trash`, `restart`, `shut_down`, `sleep`) | **macOS** | Power assertions, empty Trash, restart, shut down, and sleep | Finder / `loginwindow` | Apple Events / AppleScript; bundled in `Raymarch.app` |
 | [`spotify/play_pause.lua`](plugins/spotify/play_pause.lua) | **macOS** | Start Spotify if needed and toggle playback | Spotify app | AppleScript; bundled in `Raymarch.app` |
@@ -200,6 +207,13 @@ lua5.4 Tests/Lua/taskwarrior_test.lua
 lua5.4 Tests/Lua/kde_settings_test.lua
 lua5.4 Tests/Lua/plugins_test.lua
 lua5.4 Tests/Lua/power_test.lua
+lua5.4 Tests/Lua/media_test.lua
+lua5.4 Tests/Lua/onepassword_test.lua
+lua5.4 Tests/Lua/clipboard_test.lua
+lua5.4 Tests/Lua/bitwarden_test.lua
+lua5.4 Tests/Lua/calendar_test.lua
+lua5.4 Tests/Lua/wallpaper_test.lua
+lua5.4 Tests/Lua/zoxide_test.lua
 ```
 
 ## AI Agent Skills
