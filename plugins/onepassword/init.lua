@@ -41,6 +41,11 @@ local function has_exec(name, api)
     return api.exec({"sh", "-c", 'command -v -- "$1" >/dev/null 2>&1', "_", name}) ~= nil
 end
 
+local function env_get(env, key)
+    if env then return env[key] end
+    return os.getenv(key)
+end
+
 local function is_macos(api)
     if api and api.os then return api.os == "macos" end
     return trim(api.exec({"uname", "-s"})) == "Darwin"
@@ -150,16 +155,44 @@ local function decode_json(src)
     return result
 end
 
-local function write_clipboard(text, api)
-    if api and api.clipboard and api.clipboard.write then
+local function schedule_clipboard_clear(api, env)
+    local script
+    if is_macos(api) then
+        script = 'h=$(pbpaste 2>/dev/null | shasum -a 256 | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(pbpaste 2>/dev/null | shasum -a 256 | awk \'{print $1}\'); [ "$cur" = "$h" ] && pbcopy </dev/null'
+    elseif (env_get(env, "WAYLAND_DISPLAY") or "") ~= "" and has_exec("wl-paste", api) and has_exec("wl-copy", api) then
+        script = 'h=$(wl-paste --no-newline 2>/dev/null | sha256sum | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(wl-paste --no-newline 2>/dev/null | sha256sum | awk \'{print $1}\'); [ "$cur" = "$h" ] && wl-copy --clear'
+    elseif has_exec("xclip", api) then
+        script = 'h=$(xclip -o -selection clipboard 2>/dev/null | sha256sum | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(xclip -o -selection clipboard 2>/dev/null | sha256sum | awk \'{print $1}\'); [ "$cur" = "$h" ] && xclip -selection clipboard </dev/null'
+    end
+    if not script then return end
+    local q = "'" .. script:gsub("'", "'\\''") .. "'"
+    local launch = has_exec("setsid", api)
+        and ("setsid -f sh -c " .. q .. " </dev/null >/dev/null 2>&1")
+        or ("nohup sh -c " .. q .. " </dev/null >/dev/null 2>&1 &")
+    os.execute(launch)
+end
+
+local function write_clipboard(text, api, env, is_secret)
+    if api and api.clipboard and api.clipboard.write and not (is_secret and api.id) then
         assert(api.clipboard.write(text), "Failed to write to clipboard")
         return
     end
-    local cmd = is_macos(api) and "pbcopy"
-        or ((os.getenv("WAYLAND_DISPLAY") or "") ~= "" and "wl-copy" or "xclip -selection clipboard")
+    local cmd
+    if is_macos(api) then
+        cmd = "pbcopy"
+    elseif (env_get(env, "WAYLAND_DISPLAY") or "") ~= "" and has_exec("wl-copy", api) then
+        if is_secret and api.exec({"sh", "-c", "wl-copy --help 2>&1 | grep -q -- --sensitive"}) ~= nil then
+            cmd = "wl-copy --sensitive"
+        else
+            cmd = "wl-copy"
+        end
+    else
+        cmd = "xclip -selection clipboard"
+    end
     local h = assert(io.popen(cmd, "w"), "Failed to open clipboard command: " .. cmd)
     assert(h:write(text))
     assert(h:close(), "Clipboard command failed: " .. cmd)
+    if is_secret then schedule_clipboard_clear(api, env) end
 end
 
 local function extract_field(item, kind)
@@ -237,7 +270,7 @@ local function list_items(query, api)
     return build_item_rows(decoded, query)
 end
 
-local function copy_secret(query, api, kind)
+local function copy_secret(query, api, kind, env)
     local id = trim(query)
     assert(valid_id(id), "Invalid 1Password item ID")
     local raw, err = api.exec({"op", "item", "get", "--format", "json", "--reveal", "--", id})
@@ -245,25 +278,47 @@ local function copy_secret(query, api, kind)
     local item = decode_json(raw)
     local value = extract_field(item, kind)
     assert(value, "No " .. kind .. " field found on item")
-    write_clipboard(value, api)
+    write_clipboard(value, api, env, kind == "password")
     return "Copied " .. kind .. " for " .. (item.title or id)
 end
 
-local function launch_terminal_signin(_, api)
+local function custom_terminal_argv(cmd_argv, api, env)
+    local custom = trim(env_get(env, "TERMINAL"))
+    if custom == "" or custom:match("^%-") or not custom:match("^[A-Za-z0-9_./%-]+$") then
+        return nil
+    end
+    if not has_exec(custom, api) then return nil end
+    local base = custom:match("([^/]+)$") or custom
+    local argv = { custom }
+    if base == "wezterm" then
+        argv[#argv + 1] = "start"
+        argv[#argv + 1] = "--"
+    elseif base ~= "kitty" then
+        argv[#argv + 1] = "-e"
+    end
+    for _, a in ipairs(cmd_argv) do argv[#argv + 1] = a end
+    return argv
+end
+
+local function launch_terminal_signin(_, api, env)
     local cmd_str = "op signin; echo; echo 'Press Enter to close'; read -r _"
     if is_macos(api) then
         local script = 'tell application "Terminal" to do script "op signin"'
         assert(api.exec({"osascript", "-e", script}), "Failed to open Terminal")
         return ""
     end
-    local terms = {
-        { "konsole", "-e", "sh", "-c", cmd_str },
-        { "alacritty", "-e", "sh", "-c", cmd_str },
-        { "kitty", "sh", "-c", cmd_str },
-        { "wezterm", "start", "--", "sh", "-c", cmd_str },
-        { "ghostty", "-e", "sh", "-c", cmd_str },
-        { "xterm", "-e", "sh", "-c", cmd_str },
-    }
+    local inner = { "sh", "-c", cmd_str }
+    local terms = {}
+    local custom = custom_terminal_argv(inner, api, env)
+    if custom then terms[#terms + 1] = custom end
+    for _, argv in ipairs({
+        { "konsole", "-e", table.unpack(inner) },
+        { "alacritty", "-e", table.unpack(inner) },
+        { "kitty", table.unpack(inner) },
+        { "wezterm", "start", "--", table.unpack(inner) },
+        { "ghostty", "-e", table.unpack(inner) },
+        { "xterm", "-e", table.unpack(inner) },
+    }) do terms[#terms + 1] = argv end
     for _, argv in ipairs(terms) do
         if has_exec(argv[1], api) then
             local parts = {}
@@ -281,8 +336,8 @@ end
 
 return {
     list = list_items,
-    copy_username = function(q, api) return copy_secret(q, api, "username") end,
-    copy_password = function(q, api) return copy_secret(q, api, "password") end,
+    copy_username = function(q, api, env) return copy_secret(q, api, "username", env) end,
+    copy_password = function(q, api, env) return copy_secret(q, api, "password", env) end,
     open_signin = launch_terminal_signin,
     _internal = {
         valid_id = valid_id,

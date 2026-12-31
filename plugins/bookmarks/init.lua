@@ -24,7 +24,7 @@ output = "hide"
 hidden = true
 ]]
 
-local MAX_ITEMS = 100
+local MAX_ITEMS = 2000
 
 local function trim(s)
     return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -257,9 +257,9 @@ local function load_bookmarks(api, env)
                 -- Copy live SQLite DB (+ WAL/SHM) to a temp file so we never lock a running browser.
                 local q_sql = "SELECT COALESCE(b.title,''), p.url FROM moz_bookmarks b JOIN moz_places p ON b.fk=p.id WHERE b.type=1 AND p.url LIKE 'http%' ORDER BY b.lastModified DESC LIMIT 500;"
                 local sh = 'tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT; '
-                    .. 'cp "$1" "$tmp/places.sqlite" 2>/dev/null || exit 0; '
-                    .. '[ -f "$1-wal" ] && cp "$1-wal" "$tmp/places.sqlite-wal" 2>/dev/null || true; '
-                    .. '[ -f "$1-shm" ] && cp "$1-shm" "$tmp/places.sqlite-shm" 2>/dev/null || true; '
+                    .. 'cp -- "$1" "$tmp/places.sqlite" 2>/dev/null || exit 0; '
+                    .. '[ -f "$1-wal" ] && cp -- "$1-wal" "$tmp/places.sqlite-wal" 2>/dev/null || true; '
+                    .. '[ -f "$1-shm" ] && cp -- "$1-shm" "$tmp/places.sqlite-shm" 2>/dev/null || true; '
                     .. 'sqlite3 -readonly -separator "$(printf \'\\t\')" "$tmp/places.sqlite" "$2" 2>/dev/null || true'
                 local tsv = api.exec({"sh", "-c", sh, "_", db, q_sql}) or ""
                 add_all(parse_firefox_tsv(tsv, src.name))
@@ -310,7 +310,7 @@ local function load_history(api, env)
             local raw = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -maxdepth 2 -type f -name History; true', "_", src.dir}) or ""
             for db in raw:gmatch("[^\r\n]+") do
                 local sh = 'tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT; '
-                    .. 'cp "$1" "$tmp/History" 2>/dev/null || exit 0; '
+                    .. 'cp -- "$1" "$tmp/History" 2>/dev/null || exit 0; '
                     .. 'sqlite3 -readonly -separator "$(printf \'\\t\')" "$tmp/History" "$2" 2>/dev/null || true'
                 local tsv = api.exec({"sh", "-c", sh, "_", db, q_chrom}) or ""
                 add_all(parse_firefox_tsv(tsv, src.name))
@@ -321,9 +321,9 @@ local function load_history(api, env)
             local raw = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -maxdepth 2 -type f -name places.sqlite; true', "_", src.dir}) or ""
             for db in raw:gmatch("[^\r\n]+") do
                 local sh = 'tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT; '
-                    .. 'cp "$1" "$tmp/places.sqlite" 2>/dev/null || exit 0; '
-                    .. '[ -f "$1-wal" ] && cp "$1-wal" "$tmp/places.sqlite-wal" 2>/dev/null || true; '
-                    .. '[ -f "$1-shm" ] && cp "$1-shm" "$tmp/places.sqlite-shm" 2>/dev/null || true; '
+                    .. 'cp -- "$1" "$tmp/places.sqlite" 2>/dev/null || exit 0; '
+                    .. '[ -f "$1-wal" ] && cp -- "$1-wal" "$tmp/places.sqlite-wal" 2>/dev/null || true; '
+                    .. '[ -f "$1-shm" ] && cp -- "$1-shm" "$tmp/places.sqlite-shm" 2>/dev/null || true; '
                     .. 'sqlite3 -readonly -separator "$(printf \'\\t\')" "$tmp/places.sqlite" "$2" 2>/dev/null || true'
                 local tsv = api.exec({"sh", "-c", sh, "_", db, q_ff}) or ""
                 add_all(parse_firefox_tsv(tsv, src.name))
@@ -389,7 +389,7 @@ return out]]
             items[#items + 1] = t
         end
     elseif has_exec("curl", api) then
-        local raw = api.exec({"curl", "-fsSL", "--max-time", "2", "http://127.0.0.1:9222/json/list"}) or ""
+        local raw = api.exec({"curl", "-fsS", "--max-time", "2", "--max-filesize", "1048576", "--", "http://127.0.0.1:9222/json/list"}) or ""
         items = parse_cdp_tabs(raw)
     end
     if #items == 0 then

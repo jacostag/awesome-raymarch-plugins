@@ -26,6 +26,7 @@ hidden = true
 [commands.run_session]
 name = "Windows: Run Session"
 output = "hide"
+confirm = true
 hidden = true
 
 [commands.save_session]
@@ -389,6 +390,22 @@ local function sessions_path(env)
     return xdg .. "/raymarch/window-sessions.conf"
 end
 
+local function has_unsafe_chars(s)
+    if s:find("[%c]") then return true end
+    local ok = pcall(function()
+        for _, cp in utf8.codes(s) do
+            if (cp >= 0x80 and cp <= 0x9F)
+                or (cp >= 0x200B and cp <= 0x200F)
+                or (cp >= 0x202A and cp <= 0x202E)
+                or (cp >= 0x2066 and cp <= 0x2069)
+                or cp == 0xFEFF then
+                error("unsafe")
+            end
+        end
+    end)
+    return not ok
+end
+
 local function parse_sessions(raw)
     local out = {}
     for line in (raw or ""):gmatch("[^\r\n]+") do
@@ -407,10 +424,13 @@ local function parse_sessions(raw)
                 if desk then detail = detail .. " · Desktop " .. desk end
                 if action then detail = detail .. " · " .. action end
                 out[#out + 1] = {
-                    id = "session:" .. name .. "\t" .. (desk or "") .. "\t" .. (action or ""),
+                    -- Keep only the session name in id; actions are resolved from disk on run.
+                    id = "session:" .. name,
                     title = name,
                     detail = detail,
                     kind = "session",
+                    desk = desk,
+                    action = action,
                 }
             end
         end
@@ -556,31 +576,33 @@ local function focus_window(query, api, env)
     elseif kind == "ax" then
         local pid, title = id:match("^(%d+):(.*)$")
         assert(pid, "Invalid AX target")
-        local jxa = string.format([[
+        local jxa = [[
 ObjC.import('ApplicationServices');
 ObjC.import('AppKit');
-var pid = %s;
-var target = %q;
-var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
-if (app) app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
-var ax = $.AXUIElementCreateApplication(pid);
-var ref = Ref();
-if ($.AXUIElementCopyAttributeValue(ax, 'AXWindows', ref) === 0) {
-  var wins = ObjC.castRefToObject(ref[0]);
-  for (var i = 0; i < wins.count; i++) {
-    var w = wins.objectAtIndex(i);
-    var tref = Ref();
-    if ($.AXUIElementCopyAttributeValue(w, 'AXTitle', tref) === 0) {
-      var t = ObjC.unwrap(ObjC.castRefToObject(tref[0])) || '';
-      if (target === '' || t === target) {
-        $.AXUIElementPerformAction(w, 'AXRaise');
-        break;
+function run(argv) {
+  var pid = Number(argv[0]);
+  var target = argv[1] || '';
+  var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+  if (app) app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+  var ax = $.AXUIElementCreateApplication(pid);
+  var ref = Ref();
+  if ($.AXUIElementCopyAttributeValue(ax, 'AXWindows', ref) === 0) {
+    var wins = ObjC.castRefToObject(ref[0]);
+    for (var i = 0; i < wins.count; i++) {
+      var w = wins.objectAtIndex(i);
+      var tref = Ref();
+      if ($.AXUIElementCopyAttributeValue(w, 'AXTitle', tref) === 0) {
+        var t = ObjC.unwrap(ObjC.castRefToObject(tref[0])) || '';
+        if (target === '' || t === target) {
+          $.AXUIElementPerformAction(w, 'AXRaise');
+          break;
+        }
       }
     }
   }
 }
-]], pid, title or "")
-        api.exec({"osascript", "-l", "JavaScript", "-e", jxa})
+]]
+        api.exec({"osascript", "-l", "JavaScript", "-e", jxa, "--", pid, title or ""})
     else
         error("Unsupported window backend: " .. kind)
     end
@@ -619,9 +641,14 @@ local function switch_workspace(query, api, env)
 end
 
 local function run_session(query, api, env)
-    local body = trim(query):match("^session:(.+)$")
-    assert(body, "Invalid session target")
-    local name, desk, action = body:match("^([^\t]*)\t([^\t]*)\t(.*)$")
+    local name = trim(query):match("^session:(.+)$")
+    assert(name and name ~= "" and not has_unsafe_chars(name), "Invalid session target")
+    local sess
+    for _, s in ipairs(load_sessions(env)) do
+        if s.title == name then sess = s; break end
+    end
+    assert(sess, "Unknown saved session: " .. name)
+    local desk, action = sess.desk, sess.action
     if desk and desk:match("^%d+$") then
         if has_exec("qdbus6", api) then
             api.exec({"qdbus6", "org.kde.KWin", "/KWin", "setCurrentDesktop", desk})
@@ -634,6 +661,7 @@ local function run_session(query, api, env)
         end
     end
     if action and trim(action) ~= "" then
+        assert(not has_unsafe_chars(action), "Rejected unsafe characters in session action")
         local has_setsid = has_exec("setsid", api)
         local cmd = has_setsid
             and ("setsid -f sh -c " .. shell_quote(action) .. " </dev/null >/dev/null 2>&1")
@@ -645,10 +673,10 @@ end
 
 local function save_session(query, api, env)
     local name = trim(query)
-    assert(name ~= "" and not name:find("[|\r\n]"), "Enter a valid session name")
+    assert(name ~= "" and not name:find("[|\r\n]") and not has_unsafe_chars(name), "Enter a valid session name")
     local path = sessions_path(env)
     local dir = path:match("^(.*)/[^/]+$")
-    if dir then os.execute("mkdir -p " .. shell_quote(dir)) end
+    if dir then os.execute("mkdir -p -- " .. shell_quote(dir)) end
     local desk = nil
     for _, ws in ipairs(collect_workspaces(api, env)) do
         if ws.active and ws.pos then desk = tostring(ws.pos); break end

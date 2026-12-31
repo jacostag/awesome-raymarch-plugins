@@ -142,12 +142,31 @@ local function list_hosts(query, api, env)
     return rows
 end
 
-local function connect_argv(host, api)
+local function custom_terminal_argv(cmd_argv, api, env)
+    local custom = trim(env_get(env, "TERMINAL"))
+    if custom == "" or custom:match("^%-") or not custom:match("^[A-Za-z0-9_./%-]+$") then
+        return nil
+    end
+    if not has_exec(custom, api) then return nil end
+    local base = custom:match("([^/]+)$") or custom
+    local argv = { custom }
+    if base == "wezterm" then
+        argv[#argv + 1] = "start"
+        argv[#argv + 1] = "--"
+    elseif base ~= "kitty" then
+        argv[#argv + 1] = "-e"
+    end
+    for _, a in ipairs(cmd_argv) do argv[#argv + 1] = a end
+    return argv
+end
+
+local function connect_argv(host, api, env)
     local ssh_cmd = "ssh -- " .. shell_quote(host)
     if is_macos(api) then
-        local script = 'tell application "Terminal" to do script "' .. ssh_cmd:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
-        return {"osascript", "-e", script}
+        return {"osascript", "-e", 'on run argv\ntell application "Terminal" to do script (item 1 of argv)\nend run', "--", ssh_cmd}
     end
+    local custom = custom_terminal_argv({"ssh", "--", host}, api, env)
+    if custom then return custom end
     local terms = {
         { "konsole",   {"konsole", "-e", "ssh", "--", host} },
         { "alacritty", {"alacritty", "-e", "ssh", "--", host} },
@@ -162,10 +181,10 @@ local function connect_argv(host, api)
     return nil, "No terminal emulator found"
 end
 
-local function connect(query, api)
+local function connect(query, api, env)
     local host = trim(query)
     assert(valid_host(host), "Invalid SSH host")
-    local argv, err = connect_argv(host, api)
+    local argv, err = connect_argv(host, api, env)
     assert(argv, err)
     local parts = {}
     for i, a in ipairs(argv) do parts[i] = shell_quote(a) end

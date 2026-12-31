@@ -62,7 +62,7 @@ local function list_items(query, api)
     local q = (query or ""):match("^%s*(.-)%s*$")
     local indices = q ~= "" and filter({rows = rows, query = q}) or nil
     local out = {}
-    local limit = 100
+    local limit = 1000
     local function push(row)
         if #out >= limit then return end
         local pid = tostring(row.pid)

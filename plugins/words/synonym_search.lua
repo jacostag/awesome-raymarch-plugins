@@ -119,7 +119,7 @@ local function search_synonyms(query, api)
         local raw = api.exec({"dict", "-d", "moby-thesaurus", "--", word})
         items = choices(parse_dict(raw))
     elseif api.exec({"sh", "-c", "command -v curl >/dev/null 2>&1"}) ~= nil then
-        local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--", "https://api.datamuse.com/words?rel_syn=" .. encoded .. "&max=30"})
+        local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--max-filesize", "1048576", "--", "https://api.datamuse.com/words?rel_syn=" .. encoded .. "&max=30"})
         items = parse_datamuse(raw)
     else
         return {

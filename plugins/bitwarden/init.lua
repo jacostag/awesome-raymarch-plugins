@@ -174,26 +174,65 @@ local function read_session(api, env)
     return nil
 end
 
-local function bw_argv(args, session)
+local function bw_exec(args, api, env)
+    local tok = trim(env_get(env, "BW_SESSION"))
+    if tok ~= "" then
+        local argv = {"bw"}
+        for _, a in ipairs(args) do argv[#argv + 1] = a end
+        return api.exec(argv)
+    end
+    local sf = session_file(api, env)
+    local f = io.open(sf, "r")
+    if f then
+        f:close()
+        -- Read session token inside sh from the 0600 file so it never appears on argv.
+        local argv = {"sh", "-c", 'BW_SESSION=$(cat -- "$1") || exit 1; shift; export BW_SESSION; exec bw "$@"', "_", sf}
+        for _, a in ipairs(args) do argv[#argv + 1] = a end
+        return api.exec(argv)
+    end
     local argv = {"bw"}
     for _, a in ipairs(args) do argv[#argv + 1] = a end
-    if session and session ~= "" then
-        argv[#argv + 1] = "--session"
-        argv[#argv + 1] = session
-    end
-    return argv
+    return api.exec(argv)
 end
 
-local function write_clipboard(text, api, env)
-    if api and api.clipboard and api.clipboard.write then
+local function schedule_clipboard_clear(api, env)
+    local script
+    if is_macos(api) then
+        script = 'h=$(pbpaste 2>/dev/null | shasum -a 256 | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(pbpaste 2>/dev/null | shasum -a 256 | awk \'{print $1}\'); [ "$cur" = "$h" ] && pbcopy </dev/null'
+    elseif (env_get(env, "WAYLAND_DISPLAY") or "") ~= "" and has_exec("wl-paste", api) and has_exec("wl-copy", api) then
+        script = 'h=$(wl-paste --no-newline 2>/dev/null | sha256sum | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(wl-paste --no-newline 2>/dev/null | sha256sum | awk \'{print $1}\'); [ "$cur" = "$h" ] && wl-copy --clear'
+    elseif has_exec("xclip", api) then
+        script = 'h=$(xclip -o -selection clipboard 2>/dev/null | sha256sum | awk \'{print $1}\'); [ -n "$h" ] || exit 0; sleep 45; cur=$(xclip -o -selection clipboard 2>/dev/null | sha256sum | awk \'{print $1}\'); [ "$cur" = "$h" ] && xclip -selection clipboard </dev/null'
+    end
+    if not script then return end
+    local q = "'" .. script:gsub("'", "'\\''") .. "'"
+    local launch = has_exec("setsid", api)
+        and ("setsid -f sh -c " .. q .. " </dev/null >/dev/null 2>&1")
+        or ("nohup sh -c " .. q .. " </dev/null >/dev/null 2>&1 &")
+    os.execute(launch)
+end
+
+local function write_clipboard(text, api, env, is_secret)
+    if api and api.clipboard and api.clipboard.write and not (is_secret and api.id) then
         assert(api.clipboard.write(text), "Failed to write to clipboard")
         return
     end
-    local cmd = is_macos(api) and "pbcopy"
-        or ((env_get(env, "WAYLAND_DISPLAY") or "") ~= "" and "wl-copy" or "xclip -selection clipboard")
+    local cmd
+    if is_macos(api) then
+        cmd = "pbcopy"
+    elseif (env_get(env, "WAYLAND_DISPLAY") or "") ~= "" and has_exec("wl-copy", api) then
+        if is_secret and api.exec({"sh", "-c", "wl-copy --help 2>&1 | grep -q -- --sensitive"}) ~= nil then
+            cmd = "wl-copy --sensitive"
+        else
+            cmd = "wl-copy"
+        end
+    else
+        cmd = "xclip -selection clipboard"
+    end
     local h = assert(io.popen(cmd, "w"), "Failed to open clipboard command: " .. cmd)
     assert(h:write(text))
     assert(h:close(), "Clipboard command failed: " .. cmd)
+    if is_secret then schedule_clipboard_clear(api, env) end
 end
 
 local function build_item_rows(items, query)
@@ -232,8 +271,7 @@ local function list_items(query, api, env)
             symbol = "lock.shield",
         } }
     end
-    local session = read_session(api, env)
-    local status_raw = api.exec(bw_argv({"status"}, session))
+    local status_raw = bw_exec({"status"}, api, env)
     local ok, st = pcall(decode_json, status_raw or "")
     local state = (ok and type(st) == "table" and st.status) or "locked"
     if state == "unauthenticated" then
@@ -252,7 +290,7 @@ local function list_items(query, api, env)
             actions = { { title = "Open Terminal (bw unlock)", command = "plugin:bitwarden:open_unlock", query = "unlock" } },
         } }
     end
-    local raw, err = api.exec(bw_argv({"list", "items"}, session))
+    local raw, err = bw_exec({"list", "items"}, api, env)
     assert(raw and trim(raw) ~= "", err or "Failed to list Bitwarden items")
     local ok_list, items = pcall(decode_json, raw)
     assert(ok_list and type(items) == "table", "Failed to parse `bw list items` output")
@@ -262,17 +300,13 @@ end
 local function copy_secret(query, api, kind, env)
     local id = trim(query)
     assert(valid_id(id), "Invalid Bitwarden item ID")
-    local session = read_session(api, env)
-    local argv = bw_argv({"get", "item"}, session)
-    argv[#argv + 1] = "--"
-    argv[#argv + 1] = id
-    local raw, err = api.exec(argv)
+    local raw, err = bw_exec({"get", "item", "--", id}, api, env)
     assert(raw and raw ~= "", err or "Failed to fetch Bitwarden item")
     local item = decode_json(raw)
     local login = type(item) == "table" and item.login or nil
     local value = type(login) == "table" and login[kind] or nil
     assert(type(value) == "string" and value ~= "", "No " .. kind .. " found on item")
-    write_clipboard(value, api, env)
+    write_clipboard(value, api, env, kind == "password")
     return "Copied " .. kind .. " for " .. (item.name or id)
 end
 
@@ -290,14 +324,29 @@ local function open_unlock(query, api, env)
         assert(api.exec({"osascript", "-e", 'tell application "Terminal" to do script "' .. escaped .. '"'}), "Failed to open Terminal")
         return ""
     end
-    local terms = {
-        { "konsole", "-e", "sh", "-c", cmd_str },
-        { "alacritty", "-e", "sh", "-c", cmd_str },
-        { "kitty", "sh", "-c", cmd_str },
-        { "wezterm", "start", "--", "sh", "-c", cmd_str },
-        { "ghostty", "-e", "sh", "-c", cmd_str },
-        { "xterm", "-e", "sh", "-c", cmd_str },
-    }
+    local inner = { "sh", "-c", cmd_str }
+    local terms = {}
+    local custom = trim(env_get(env, "TERMINAL"))
+    if custom ~= "" and not custom:match("^%-") and custom:match("^[A-Za-z0-9_./%-]+$") and has_exec(custom, api) then
+        local base = custom:match("([^/]+)$") or custom
+        local argv = { custom }
+        if base == "wezterm" then
+            argv[#argv + 1] = "start"
+            argv[#argv + 1] = "--"
+        elseif base ~= "kitty" then
+            argv[#argv + 1] = "-e"
+        end
+        for _, a in ipairs(inner) do argv[#argv + 1] = a end
+        terms[#terms + 1] = argv
+    end
+    for _, argv in ipairs({
+        { "konsole", "-e", table.unpack(inner) },
+        { "alacritty", "-e", table.unpack(inner) },
+        { "kitty", table.unpack(inner) },
+        { "wezterm", "start", "--", table.unpack(inner) },
+        { "ghostty", "-e", table.unpack(inner) },
+        { "xterm", "-e", table.unpack(inner) },
+    }) do terms[#terms + 1] = argv end
     for _, argv in ipairs(terms) do
         if has_exec(argv[1], api) then
             local parts = {}

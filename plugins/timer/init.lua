@@ -13,6 +13,12 @@ name = "Timer: Start"
 output = "notify"
 hidden = true
 
+[commands.custom]
+name = "Timer: Custom Duration"
+description = "Start a countdown timer (e.g. 90s, 10m, 1h)"
+argument = "Duration (e.g. 90s, 10m, 1h)"
+output = "notify"
+
 [commands.cancel]
 name = "Timer: Cancel"
 output = "notify"
@@ -76,6 +82,10 @@ end
 local function state_dir(env)
     local rt = env_get(env, "XDG_RUNTIME_DIR")
     if rt and rt ~= "" then return rt .. "/raymarch-timers" end
+    local st = env_get(env, "XDG_STATE_HOME")
+    if st and st ~= "" then return st .. "/raymarch-timers" end
+    local home = env_get(env, "HOME")
+    if home and home ~= "" then return home .. "/.local/state/raymarch-timers" end
     local user = (env_get(env, "USER") or "user"):gsub("[^A-Za-z0-9_-]", "_")
     return "/tmp/raymarch-timers-" .. user
 end
@@ -157,7 +167,7 @@ local function start_timer(query, api, env)
     if query and trim(query):match("^%d+$") then sec = tonumber(trim(query)) end
     assert(sec and sec >= 1 and sec <= MAX_SECONDS, "Invalid timer duration (use e.g. 90s, 10m, 1h)")
     local dir = state_dir(env)
-    assert(os.execute("mkdir -p -- " .. shell_quote(dir)), "Failed to create timer dir")
+    assert(os.execute("mkdir -p -m 700 -- " .. shell_quote(dir)), "Failed to create timer dir")
     local id = string.format("%d_%d", os.time(), math.random(1000, 9999))
     local end_ts = os.time() + sec
     local label = format_duration(sec)
@@ -188,7 +198,10 @@ local function cancel_timer(query, api, env)
     local pid = trim(f:read("l"))
     f:close()
     if pid and pid:match("^%d+$") then
-        api.exec({"kill", pid})
+        local comm = trim(api.exec({"ps", "-o", "comm=", "-p", pid}) or ""):lower()
+        if comm == "sh" or comm == "dash" or comm == "bash" or comm == "sleep" or comm == "setsid" then
+            api.exec({"kill", "--", pid})
+        end
     end
     os.remove(state_file)
     return "Canceled timer"
@@ -197,6 +210,7 @@ end
 return {
     list = list_items,
     start = start_timer,
+    custom = start_timer,
     cancel = cancel_timer,
     _internal = {
         parse_duration = parse_duration,

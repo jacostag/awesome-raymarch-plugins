@@ -166,7 +166,7 @@ local function search_cmd(query, api)
             },
         }
     end
-    local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--", "https://api.dictionaryapi.dev/api/v2/entries/en/" .. encoded})
+    local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--max-filesize", "1048576", "--", "https://api.dictionaryapi.dev/api/v2/entries/en/" .. encoded})
     local defs = parse_definitions(raw)
     if #defs == 0 then
         return {

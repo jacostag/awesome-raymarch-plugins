@@ -28,7 +28,8 @@ local api = {
     has_exec = function() return true end,
     exec = function(argv)
         if argv[1] == "sh" then return tdir .. "/live_1.timer\n" .. tdir .. "/old_2.timer\n" end
-        if argv[1] == "kill" then killed = argv[2]; return "" end
+        if argv[1] == "ps" then return "sh\n" end
+        if argv[1] == "kill" then killed = argv[#argv]; return "" end
         return ""
     end,
 }
@@ -41,6 +42,22 @@ assert(plugin.cancel("live_1", api, env) == "Canceled timer")
 assert(killed == "4242")
 assert(not pcall(plugin.cancel, "../bad", api, env))
 
+-- Refuse to kill a reused PID belonging to an unrelated process.
+local f3 = assert(io.open(tdir .. "/reused_3.timer", "w")); f3:write("7777\n" .. (now + 120) .. "\n2m 0s\n"); f3:close()
+local killed_reused = false
+local reused_api = {
+    os = "linux",
+    has_exec = function() return true end,
+    exec = function(argv)
+        if argv[1] == "ps" then return "postgres\n" end
+        if argv[1] == "kill" then killed_reused = true end
+        return ""
+    end,
+}
+assert(plugin.cancel("reused_3", reused_api, env) == "Canceled timer")
+assert(not killed_reused)
+
+assert(type(plugin.custom) == "function")
 assert(os.execute("rm -rf '" .. tmp .. "'"))
 assert(os.execute("RAYMARCH_LUA_FILE='plugins/timer/init.lua' RAYMARCH_COMMAND_ID='plugin:timer:list' RAYMARCH_CHECK=1 lua5.4 lua/runner.lua < plugins/timer/init.lua"))
 print("timer_test.lua: ok")

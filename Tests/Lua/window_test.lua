@@ -68,6 +68,21 @@ assert(last[1] == "gdbus" and last[7] == "/VirtualDesktopManager" and last[9] ==
 
 assert(not pcall(mod.focus, "kwin-run:-bad", api, env))
 assert(not pcall(mod.switch_workspace, "kwin-vd:not-a-uuid:2", api, env))
+assert(not pcall(mod.run_session, "session:evil\t1\tid", api, env))
+assert(not pcall(mod.run_session, "session:nonexistent", api, env))
+
+-- macOS AX focus passes pid and title via osascript argv instead of interpolating into JXA.
+local mac_argv
+local mac_api = {
+    os = "macos",
+    has_exec = function(n) return n == "osascript" end,
+    exec = function(argv) mac_argv = argv; return "" end,
+}
+mod.focus('ax:1234:Tab "quote" \\n', mac_api, env)
+assert(mac_argv[1] == "osascript" and mac_argv[2] == "-l" and mac_argv[3] == "JavaScript")
+assert(mac_argv[5]:find("function run(argv)", 1, true))
+assert(not mac_argv[5]:find("quote", 1, true))
+assert(mac_argv[6] == "--" and mac_argv[7] == "1234" and mac_argv[8] == 'Tab "quote" \\n')
 os.execute("rm -rf " .. tmp)
 
 print("window_test passed")

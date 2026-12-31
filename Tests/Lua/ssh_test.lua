@@ -50,6 +50,8 @@ assert(os.execute("rm -rf '" .. tmp .. "'"))
 -- Terminal command builders.
 assert(same_argv(internal.connect_argv("web", { os = "linux", has_exec = function(n) return n == "kitty" end, exec = function() return "" end }),
     {"kitty", "ssh", "--", "web"}))
+assert(same_argv(internal.connect_argv("web", { os = "linux", has_exec = function() return true end, exec = function() return "" end }, { TERMINAL = "foot" }),
+    {"foot", "-e", "ssh", "--", "web"}))
 assert(internal.connect_argv("web", { os = "macos", has_exec = function() return false end, exec = function() return "" end })[1] == "osascript")
 assert(not pcall(plugin.connect, "-bad", { os = "linux", has_exec = function() return true end, exec = function() return "" end }))
 

@@ -67,6 +67,27 @@ assert(copied == "alice" and msg_u == "Copied username for GitHub")
 
 assert(not pcall(plugin.copy_password, "-bad", get_api, env))
 
+-- Session file is read into BW_SESSION via sh, never passed on argv as --session.
+local tmp = assert(io.popen("mktemp -d", "r")):read("l")
+assert(os.execute("mkdir -p -m 700 '" .. tmp .. "/raymarch'"))
+local sf = assert(io.open(tmp .. "/raymarch/bw-session", "w"))
+sf:write("super-secret-session-tok\n")
+sf:close()
+local seen_argv
+local sf_api = {
+    has_exec = function(n) return n == "bw" end,
+    exec = function(argv)
+        seen_argv = argv
+        return '{"status":"locked"}'
+    end,
+}
+plugin.list("", sf_api, { XDG_CONFIG_HOME = tmp, HOME = tmp })
+assert(seen_argv and seen_argv[1] == "sh" and seen_argv[2] == "-c")
+for _, a in ipairs(seen_argv) do
+    assert(a ~= "--session" and not a:find("super-secret-session-tok", 1, true))
+end
+assert(os.execute("rm -rf '" .. tmp .. "'"))
+
 -- Runner syntax check.
 assert(os.execute("RAYMARCH_LUA_FILE='plugins/bitwarden/init.lua' RAYMARCH_COMMAND_ID='plugin:bitwarden:list' RAYMARCH_CHECK=1 lua5.4 lua/runner.lua < plugins/bitwarden/init.lua"))
 

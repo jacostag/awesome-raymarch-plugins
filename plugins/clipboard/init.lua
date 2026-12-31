@@ -246,12 +246,13 @@ local function write_json_list(path, list)
     local dir = path:match("^(.*)/[^/]+$")
     if dir and dir ~= "" then
         local q = "'" .. dir:gsub("'", "'\\''") .. "'"
-        os.execute("mkdir -p -- " .. q)
+        os.execute("mkdir -p -m 700 -- " .. q)
     end
     local tmp = path .. ".tmp"
     local f = assert(io.open(tmp, "w"), "Cannot write " .. tmp)
     assert(f:write(encode_json(list)))
     f:close()
+    os.execute("chmod 600 -- '" .. tmp:gsub("'", "'\\''") .. "'")
     assert(os.rename(tmp, path))
 end
 

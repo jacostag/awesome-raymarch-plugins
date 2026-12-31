@@ -51,10 +51,24 @@ local function env_get(env, key)
     return os.getenv(key)
 end
 
-local function state_path(env)
+local function shell_quote(s)
+    return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local function state_path(env, api)
     local rt = env_get(env, "XDG_RUNTIME_DIR")
-    if not rt or rt == "" then rt = "/tmp" end
-    return rt .. "/raymarch-caffeinate.pid"
+    if rt and rt ~= "" then return rt .. "/raymarch/caffeinate.pid" end
+    local st = env_get(env, "XDG_STATE_HOME")
+    if st and st ~= "" then return st .. "/raymarch/caffeinate.pid" end
+    local home = env_get(env, "HOME")
+    if home and home ~= "" then
+        if api and api.os == "macos" then
+            return home .. "/Library/Caches/raymarch/caffeinate.pid"
+        end
+        return home .. "/.local/state/raymarch/caffeinate.pid"
+    end
+    local user = (env_get(env, "USER") or "user"):gsub("[^A-Za-z0-9_-]", "_")
+    return "/tmp/raymarch-" .. user .. "/caffeinate.pid"
 end
 
 local function read_state(path)
@@ -68,14 +82,27 @@ local function read_state(path)
 end
 
 local function write_state(path, pid, expires)
+    local dir = path:match("^(.*)/[^/]+$")
+    if dir and dir ~= "" then
+        assert(os.execute("mkdir -p -m 700 -- " .. shell_quote(dir)), "Failed to create state dir")
+    end
     local f = assert(io.open(path, "w"), "Failed to write caffeinate state")
     f:write(tostring(pid), " ", tostring(expires or 0), "\n")
     f:close()
+    os.execute("chmod 600 -- " .. shell_quote(path))
 end
 
 local function is_alive(pid, api)
     if not pid or not pid:match("^%d+$") then return false end
     return api.exec({"kill", "-0", "--", pid}) ~= nil
+end
+
+local function is_inhibitor_pid(pid, api)
+    if not is_alive(pid, api) then return false end
+    local comm = trim(api.exec({"ps", "-o", "comm=", "-p", pid}) or ""):lower()
+    return comm:find("caffeinate", 1, true) ~= nil
+        or comm:find("systemd-inhibit", 1, true) ~= nil
+        or comm == "sleep"
 end
 
 local function parse_duration(raw)
@@ -90,10 +117,10 @@ local function parse_duration(raw)
 end
 
 local function stop_active(api, env)
-    local path = state_path(env)
+    local path = state_path(env, api)
     local st = read_state(path)
     local stopped = false
-    if st and is_alive(st.pid, api) then
+    if st and is_inhibitor_pid(st.pid, api) then
         api.exec({"kill", "--", st.pid})
         stopped = true
     end
@@ -129,19 +156,19 @@ local function start_awake(query, api, env)
     local pid = out:match("(%d+)$")
     assert(pid, "Failed to start sleep inhibitor")
     local expires = seconds > 0 and (os.time() + seconds) or 0
-    write_state(state_path(env), pid, expires)
+    write_state(state_path(env, api), pid, expires)
     return seconds > 0 and ("Keeping awake for " .. trim(query)) or "Keeping awake indefinitely"
 end
 
 local function status_info(api, env)
-    local st = read_state(state_path(env))
+    local st = read_state(state_path(env, api))
     if not st then return nil end
     if st.expires > 0 and os.time() >= st.expires then
-        os.remove(state_path(env))
+        os.remove(state_path(env, api))
         return nil
     end
-    if not is_alive(st.pid, api) then
-        os.remove(state_path(env))
+    if not is_inhibitor_pid(st.pid, api) then
+        os.remove(state_path(env, api))
         return nil
     end
     return st

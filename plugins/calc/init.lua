@@ -230,11 +230,11 @@ local function load_fx(api, env)
         end
     end
     if has_exec("curl", api) then
-        local raw = api.exec({"curl", "-fsSL", "--max-time", "4", "https://api.frankfurter.app/latest?from=USD"})
+        local raw = api.exec({"curl", "-fsSL", "--max-time", "4", "--max-filesize", "1048576", "--", "https://api.frankfurter.app/latest?from=USD"})
         local rates = parse_fx_rates(raw)
         if rates then
             local dir = path:match("^(.*)/[^/]+$")
-            if dir then os.execute("mkdir -p " .. "'" .. dir:gsub("'", "'\\''") .. "'") end
+            if dir then os.execute("mkdir -p -- " .. "'" .. dir:gsub("'", "'\\''") .. "'") end
             local wf = io.open(path, "w")
             if wf then
                 wf:write(tostring(now), "\n", raw)

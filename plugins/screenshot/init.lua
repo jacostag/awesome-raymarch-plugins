@@ -73,8 +73,10 @@ local function build_shell_command(mode, file, api, env)
     if is_macos(api) then
         if not has_exec("screencapture", api) then return nil, "screencapture not found" end
         local flag = mode == "area" and "-i" or (mode == "window" and "-w" or "")
-        -- Capture to file, then copy PNG to clipboard via osascript.
-        local copy_cmd = 'osascript -e ' .. shell_quote('set the clipboard to (read (POSIX file "' .. file .. '") as «class PNGf»)')
+        -- Capture to file, then copy PNG to clipboard via osascript (file passed via argv).
+        local copy_cmd = 'osascript -e '
+            .. shell_quote('on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run')
+            .. ' -- ' .. qf
         return "mkdir -p -- " .. qdir .. " && sleep 0.25 && screencapture " .. flag .. (flag ~= "" and " " or "") .. qf .. " && " .. copy_cmd
     end
 

@@ -119,7 +119,7 @@ local function translate_cmd(query, api, env)
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=%s&tl=%s&dt=t&q=%s",
         url_encode(sl), url_encode(tl), url_encode(text)
     )
-    local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--", api_url})
+    local raw = api.exec({"curl", "-fsSL", "--max-time", "5", "--max-filesize", "1048576", "--", api_url})
     local translated, detected = parse_response(raw)
     if not translated then
         return {

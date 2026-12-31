@@ -5,8 +5,19 @@ symbol = "note.text"
 
 [commands.list]
 name = "Obsidian: Vaults & Notes"
-description = "Fuzzy-search vaults and markdown notes"
+description = "Browse and filter all vaults and markdown notes"
 output = "items"
+
+[commands.search]
+name = "Obsidian: Search Notes"
+description = "Fuzzy-search notes across all vaults using fd + fzf"
+argument = "Search query"
+output = "items"
+
+[commands.browse_vault]
+name = "Obsidian: Browse Vault Notes"
+output = "items"
+hidden = true
 
 [commands.open_vault]
 name = "Obsidian: Open Vault"
@@ -83,33 +94,86 @@ local function fuzzy_score(query, text)
     return nil
 end
 
-local function list_notes(vaults, api)
-    local notes = {}
-    for _, v in ipairs(vaults) do
-        local out = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -not -path "*/.*" -type f -name "*.md" 2>/dev/null; true', "_", v.path})
+local function find_fd(api)
+    if has_exec("fd", api) then return "fd" end
+    if has_exec("fdfind", api) then return "fdfind" end
+    return nil
+end
+
+local function sanitize_query(s)
+    return trim((s or ""):gsub("[%c]", " "))
+end
+
+local function list_notes(vaults, api, query)
+    if #vaults == 0 then return {} end
+    local q = sanitize_query(query)
+    local fd = find_fd(api)
+    local use_fzf = fd ~= nil and q ~= "" and has_exec("fzf", api)
+    local raw_lines = {}
+
+    if fd then
+        -- Single batched fd call across all vaults; silence stderr for stale/missing vault paths.
+        local argv
+        if use_fzf then
+            -- Use strict POSIX sh (shift twice) so vault paths with spaces pass cleanly via "$@".
+            argv = {"sh", "-c", 'q="$1"; fd="$2"; shift 2; "$fd" --no-ignore -e md -t f . "$@" 2>/dev/null | fzf --filter="$q" 2>/dev/null; true', "_", q, fd}
+        else
+            argv = {"sh", "-c", 'fd="$1"; shift; "$fd" --no-ignore -e md -t f . "$@" 2>/dev/null; true', "_", fd}
+        end
+        for _, v in ipairs(vaults) do argv[#argv + 1] = v.path end
+        local out = api.exec(argv)
         if out and out ~= "" then
-            local prefix = v.path:gsub("/+$", "") .. "/"
             for line in out:gmatch("[^\r\n]+") do
-                local path = trim(line)
-                if path ~= "" then
-                    local rel = path:sub(1, #prefix) == prefix and path:sub(#prefix + 1) or path
-                    local title = (rel:match("([^/]+)$") or rel):gsub("%.md$", "")
-                    notes[#notes + 1] = {
-                        vault = v.name,
-                        path = path,
-                        rel = rel,
-                        title = title,
-                    }
+                local p = trim(line)
+                if p ~= "" then raw_lines[#raw_lines + 1] = p end
+            end
+        end
+    else
+        for _, v in ipairs(vaults) do
+            local out = api.exec({"sh", "-c", '[ -d "$1" ] && find "$1" -not -path "*/.*" -type f -name "*.md" 2>/dev/null; true', "_", v.path})
+            if out and out ~= "" then
+                for line in out:gmatch("[^\r\n]+") do
+                    local p = trim(line)
+                    if p ~= "" then raw_lines[#raw_lines + 1] = p end
                 end
             end
         end
     end
-    table.sort(notes, function(a, b)
-        local ta, tb = a.title:lower(), b.title:lower()
-        if ta ~= tb then return ta < tb end
-        return a.rel:lower() < b.rel:lower()
-    end)
-    return notes
+
+    -- Match each note to its longest vault prefix so nested vaults attribute cleanly.
+    local prefixes = {}
+    for _, v in ipairs(vaults) do
+        prefixes[#prefixes + 1] = { name = v.name, prefix = v.path:gsub("/+$", "") .. "/" }
+    end
+    table.sort(prefixes, function(a, b) return #a.prefix > #b.prefix end)
+
+    local notes = {}
+    for _, path in ipairs(raw_lines) do
+        local vault_name, rel = vaults[1].name, path
+        for _, p in ipairs(prefixes) do
+            if path:sub(1, #p.prefix) == p.prefix then
+                vault_name = p.name
+                rel = path:sub(#p.prefix + 1)
+                break
+            end
+        end
+        local title = (rel:match("([^/]+)$") or rel):gsub("%.md$", "")
+        notes[#notes + 1] = {
+            vault = vault_name,
+            path = path,
+            rel = rel,
+            title = title,
+        }
+    end
+
+    if not use_fzf then
+        table.sort(notes, function(a, b)
+            local ta, tb = a.title:lower(), b.title:lower()
+            if ta ~= tb then return ta < tb end
+            return a.rel:lower() < b.rel:lower()
+        end)
+    end
+    return notes, use_fzf
 end
 
 local function parse_obsidian_json(raw)
@@ -128,10 +192,22 @@ local function load_vaults(api, env)
     if not xdg or xdg == "" then xdg = home .. "/.config" end
     local vaults, seen = {}, {}
     local function add(name, path)
-        if path ~= "" and not seen[path] then
+        if path ~= "" and not seen[path] and os.rename(path, path) then
             seen[path] = true
             vaults[#vaults + 1] = { name = name, path = path }
         end
+    end
+
+    -- Read user config first so vaults listed in obsidian.conf become the default (vaults[1]).
+    local cf = io.open(xdg .. "/raymarch/obsidian.conf", "r")
+    if cf then
+        for line in cf:lines() do
+            local p = trim(line)
+            if p ~= "" and not p:match("^#") then
+                add(p:match("([^/]+)/*$") or p, p)
+            end
+        end
+        cf:close()
     end
 
     local json_path = is_macos(api)
@@ -143,18 +219,42 @@ local function load_vaults(api, env)
         f:close()
         for _, v in ipairs(parse_obsidian_json(raw)) do add(v.name, v.path) end
     end
+    return vaults
+end
 
-    local cf = io.open(xdg .. "/raymarch/obsidian.conf", "r")
-    if cf then
-        for line in cf:lines() do
-            local p = trim(line)
-            if p ~= "" and not p:match("^#") then
-                add(p:match("([^/]+)/*$") or p, p)
+local function resolve_vault_and_arg(raw, vaults)
+    local prefix, rest = raw:match("^([^:]+):%s*(.+)$")
+    if prefix and rest then
+        local lp = trim(prefix):lower()
+        for _, v in ipairs(vaults) do
+            if v.name:lower() == lp then
+                return v, trim(rest)
             end
         end
-        cf:close()
     end
-    return vaults
+    return vaults[1], raw
+end
+
+local function daily_note_path(vault, now_ts)
+    local folder, fmt = "", "YYYY-MM-DD"
+    local cfg = io.open(vault.path .. "/.obsidian/daily-notes.json", "r")
+    if cfg then
+        local raw = cfg:read("a") or ""
+        cfg:close()
+        local f_val = raw:match('"folder"%s*:%s*"([^"\\]*)"')
+        if f_val and f_val ~= "" and not f_val:find("[%c]") and not f_val:match("^/") and not f_val:find("..", 1, true) then
+            folder = f_val:gsub("/+$", "")
+        end
+        local fmt_val = raw:match('"format"%s*:%s*"([^"\\]*)"')
+        if fmt_val and fmt_val ~= "" and not fmt_val:find("[%c]") and not fmt_val:match("^/") and not fmt_val:find("..", 1, true) then
+            fmt = fmt_val
+        end
+    end
+    local strftime_fmt = fmt:gsub("%%", "%%%%"):gsub("YYYY", "%%Y"):gsub("MM", "%%m"):gsub("DD", "%%d")
+    local date_name = os.date(strftime_fmt, now_ts)
+    if not date_name:match("%.md$") then date_name = date_name .. ".md" end
+    local dir = (folder ~= "") and (vault.path .. "/" .. folder) or vault.path
+    return dir .. "/" .. date_name, dir
 end
 
 local function launch_uri(uri, api)
@@ -182,12 +282,14 @@ local function open_note(query, api)
 end
 
 local function new_note(query, api, env)
-    local title = trim(query)
-    assert(title ~= "" and not title:find("[%c]"), "Enter a note title")
+    local raw = trim(query)
+    assert(raw ~= "" and not raw:find("[%c]"), "Enter a note title")
     local vaults = load_vaults(api, env)
+    local vault, title = resolve_vault_and_arg(raw, vaults)
+    assert(title ~= "", "Enter a note title")
     local uri
-    if vaults[1] then
-        uri = "obsidian://new?vault=" .. url_encode(vaults[1].name) .. "&name=" .. url_encode(title)
+    if vault then
+        uri = "obsidian://new?vault=" .. url_encode(vault.name) .. "&name=" .. url_encode(title)
     else
         uri = "obsidian://new?name=" .. url_encode(title)
     end
@@ -196,22 +298,59 @@ local function new_note(query, api, env)
 end
 
 local function append_note(query, api, env)
-    local text = trim(query)
-    assert(text ~= "", "Enter text to append")
+    local raw = trim(query)
+    assert(raw ~= "" and not raw:find("[%c]"), "Enter single-line text without control characters")
     local vaults = load_vaults(api, env)
     assert(vaults[1], "No Obsidian vault found (configure ~/.config/raymarch/obsidian.conf)")
-    local vault = vaults[1]
-    local date = os.date("%Y-%m-%d")
+    local vault, text = resolve_vault_and_arg(raw, vaults)
+    assert(text ~= "", "Enter text to append")
     local stamp = os.date("%H:%M")
-    local note_path = vault.path .. "/" .. date .. ".md"
+    local note_path, note_dir = daily_note_path(vault)
+    local parent = note_path:match("^(.*)/[^/]+$") or note_dir
+    if parent and parent ~= "" then
+        assert(os.execute("mkdir -p -- " .. shell_quote(parent)), "Failed to create " .. parent)
+    end
     local f = assert(io.open(note_path, "a"), "Failed to open " .. note_path)
     f:write("- [", stamp, "] ", text, "\n")
     f:close()
-    return "Appended to " .. vault.name .. "/" .. date .. ".md"
+    local rel = note_path:sub(#vault.path + 2)
+    return "Appended to " .. vault.name .. "/" .. rel
+end
+
+local function note_row(n)
+    return {
+        title = n.title,
+        detail = n.vault .. " · " .. n.rel,
+        symbol = "note.text",
+        actions = {
+            { title = "Open Note", command = "plugin:obsidian:open_note", query = n.path },
+            { title = "Copy Path", copy = n.path },
+            { title = "Open Vault", command = "plugin:obsidian:open_vault", query = n.vault },
+        },
+    }
+end
+
+local function browse_vault(query, api, env)
+    local path = trim(query)
+    assert(path ~= "" and not path:find("[%c]"), "Invalid vault path")
+    local vaults = load_vaults(api, env)
+    local vault
+    for _, v in ipairs(vaults) do
+        if v.path == path then vault = v; break end
+    end
+    vault = vault or { name = path:match("([^/]+)/*$") or path, path = path }
+    local notes = list_notes({ vault }, api, "")
+    local rows = {}
+    local limit = math.min(#notes, 5000)
+    for i = 1, limit do rows[i] = note_row(notes[i]) end
+    if #rows == 0 then
+        return { { title = "No notes found in " .. vault.name, detail = vault.path, symbol = "note.text" } }
+    end
+    return rows
 end
 
 local function list_items(query, api, env)
-    local q = trim(query)
+    local q = sanitize_query(query)
     local vaults = load_vaults(api, env)
     if #vaults == 0 then
         return {
@@ -236,6 +375,7 @@ local function list_items(query, api, env)
                     symbol = "folder",
                     actions = {
                         { title = "Open Vault", command = "plugin:obsidian:open_vault", query = v.name },
+                        { title = "Browse Notes", command = "plugin:obsidian:browse_vault", query = v.path },
                         { title = "Copy Path", copy = v.path },
                     },
                 },
@@ -243,22 +383,20 @@ local function list_items(query, api, env)
         end
     end
 
-    for _, n in ipairs(list_notes(vaults, api)) do
-        local s = fuzzy_score(q, n.title .. " " .. n.rel .. " " .. n.vault)
+    local notes, used_fzf = list_notes(vaults, api, q)
+    for idx, n in ipairs(notes) do
+        local s
+        if used_fzf then
+            -- Preserve fzf's relevance ordering while keeping exact vault matches competitive.
+            s = math.max(1, 150 - idx)
+        else
+            s = fuzzy_score(q, n.title .. " " .. n.rel .. " " .. n.vault)
+        end
         if s then
             scored[#scored + 1] = {
                 score = s,
                 sort = n.title:lower(),
-                row = {
-                    title = n.title,
-                    detail = n.vault .. " · " .. n.rel,
-                    symbol = "note.text",
-                    actions = {
-                        { title = "Open Note", command = "plugin:obsidian:open_note", query = n.path },
-                        { title = "Copy Path", copy = n.path },
-                        { title = "Open Vault", command = "plugin:obsidian:open_vault", query = n.vault },
-                    },
-                },
+                row = note_row(n),
             }
         end
     end
@@ -269,13 +407,15 @@ local function list_items(query, api, env)
     end)
 
     local rows = {}
-    local limit = math.min(#scored, 200)
+    local limit = math.min(#scored, 5000)
     for i = 1, limit do rows[i] = scored[i].row end
     return rows
 end
 
 return {
     list = list_items,
+    search = list_items,
+    browse_vault = browse_vault,
     open_vault = open_vault,
     open_note = open_note,
     new_note = new_note,
@@ -284,5 +424,8 @@ return {
         parse_obsidian_json = parse_obsidian_json,
         fuzzy_score = fuzzy_score,
         list_notes = list_notes,
+        sanitize_query = sanitize_query,
+        resolve_vault_and_arg = resolve_vault_and_arg,
+        daily_note_path = daily_note_path,
     },
 }

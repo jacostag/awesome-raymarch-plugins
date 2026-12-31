@@ -20,10 +20,10 @@ local gnome_cmd = internal.build_shell_command("window", "/tmp/s.png",
     {})
 assert(gnome_cmd:find("gnome-screenshot -w", 1, true) and gnome_cmd:find("xclip", 1, true))
 
-local mac_cmd = internal.build_shell_command("fullscreen", "/tmp/s.png",
+local mac_cmd = internal.build_shell_command("fullscreen", '/tmp/s"q.png',
     { os = "macos", has_exec = function(n) return n == "screencapture" end, exec = function() return "" end },
     {})
-assert(mac_cmd:find("screencapture", 1, true) and mac_cmd:find("osascript", 1, true))
+assert(mac_cmd:find("screencapture", 1, true) and mac_cmd:find("on run argv", 1, true) and mac_cmd:find(" -- ", 1, true))
 
 assert(not internal.build_shell_command("bogus", "/tmp/s.png", { os = "linux", has_exec = function() return true end, exec = function() return "" end }, {}))
 assert(not internal.build_shell_command("area", "/tmp/s.png", { os = "linux", has_exec = function() return false end, exec = function() return "" end }, {}))
