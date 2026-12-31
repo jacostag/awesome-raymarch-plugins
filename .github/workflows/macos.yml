@@ -84,9 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           brew install lua
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -sf "$(brew --prefix)/bin/lua" "$RUNNER_TEMP/bin/lua5.4"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          ln -sf "$(brew --prefix)/bin/lua" "$(brew --prefix)/bin/lua5.4"
       - name: Run plugin checks and tests
         shell: bash
         run: |
