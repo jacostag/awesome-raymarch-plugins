@@ -47,6 +47,14 @@ Each plugin is clearly marked by where it runs:
 | [`calendar`](plugins/calendar/init.lua) | **Both** | Show the next 3 upcoming calendar events | macOS: `osascript` (Calendar.app) or `icalBuddy` · Linux/KDE: `khal` or `.ics` files | Reads `RAYMARCH_CALENDAR_ICS` or `~/.config/raymarch/calendar.conf` plus KOrganizer dirs |
 | [`wallpaper`](plugins/wallpaper/init.lua) | **Both** | Browse wallpapers, set a direct image path, or pick a random wallpaper | KDE: `plasma-apply-wallpaperimage` · GNOME: `gsettings` · Wayland: `swww`/`hyprctl` · X11: `feh` · macOS: `osascript` | Reads `RAYMARCH_WALLPAPER_DIRS` or `~/.config/raymarch/wallpapers.conf` |
 | [`zoxide`](plugins/zoxide/init.lua) | **Both** | Search folders from `zoxide query -l`; open in file manager, terminal, copy path, or editor | `zoxide` · Linux: `xdg-open` + terminal/editor · macOS: `open` | Checks `TERMINAL`/`VISUAL`/`EDITOR` then installed defaults |
+| [`bookmarks`](plugins/bookmarks/init.lua) | **Both** | Search and open browser bookmarks (Chrome, Brave, Chromium, Firefox, Zen) | `sqlite3` (for Firefox/Zen `places.sqlite`) · Linux: `xdg-open` · macOS: `open` | Copies live SQLite DB to temp before reading |
+| [`ssh`](plugins/ssh/init.lua) | **Both** | Search `~/.ssh/config` and `known_hosts` and connect in a terminal | `ssh` + terminal emulator | Skips wildcards and hashed `known_hosts` entries |
+| [`snippets`](plugins/snippets/init.lua) | **Both** | Search, copy, save from clipboard, and delete text snippets | None required (`wl-paste`/`xclip`/`pbpaste` for clipboard) | Reads `~/.config/raymarch/snippets/*.{txt,md}` and `snippets.json` |
+| [`audio`](plugins/audio/init.lua) | **Both** | Switch audio outputs, toggle output/mic mute, and adjust volume ±5% | Linux: `wpctl` or `pactl` · macOS: `SwitchAudioSource` / `osascript` | Runtime OS dispatch |
+| [`timer`](plugins/timer/init.lua) | **Both** | Start preset or custom countdown/Pomodoro timers and cancel active ones | Linux: `notify-send` · macOS: `osascript` | PID state files in `$XDG_RUNTIME_DIR/raymarch-timers` |
+| [`repos`](plugins/repos/init.lua) | **Both** | Search local git repos with branch/dirty status; open in terminal, editor, or folder | `git` + terminal/editor | Reads `RAYMARCH_REPO_DIRS` or `~/.config/raymarch/repos.conf` |
+| [`docker`](plugins/docker/init.lua) | **Both** | List containers; start, stop, restart, view logs, or copy ID | `docker` or `podman` | Auto-detects `docker` then `podman` |
+| [`screenshot`](plugins/screenshot/init.lua) | **Both** | Capture area, active window, or full screen (saves PNG and copies to clipboard) | KDE: `spectacle` · Wayland: `grim`+`slurp` · GNOME: `gnome-screenshot` · macOS: `screencapture` | Saves to `~/Pictures/Screenshots/` |
 | [`downloads/show_last.lua`](plugins/downloads/show_last.lua) | **Both** | Open your newest completed download or browse recent downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`downloads/show_last_media.lua`](plugins/downloads/show_last_media.lua) | **Both** | Browse recent images and videos in Downloads | Linux: `xdg-user-dir`, `find`, `xdg-open` · macOS: built-in | Dual-mode |
 | [`pdf/open.lua`](plugins/pdf/open.lua) | **Both** | Browse and open recent PDFs from Documents and Downloads | Linux: `find`, `xdg-open` · macOS: built-in | Dual-mode |
@@ -214,6 +222,14 @@ lua5.4 Tests/Lua/bitwarden_test.lua
 lua5.4 Tests/Lua/calendar_test.lua
 lua5.4 Tests/Lua/wallpaper_test.lua
 lua5.4 Tests/Lua/zoxide_test.lua
+lua5.4 Tests/Lua/bookmarks_test.lua
+lua5.4 Tests/Lua/ssh_test.lua
+lua5.4 Tests/Lua/snippets_test.lua
+lua5.4 Tests/Lua/audio_test.lua
+lua5.4 Tests/Lua/timer_test.lua
+lua5.4 Tests/Lua/repos_test.lua
+lua5.4 Tests/Lua/docker_test.lua
+lua5.4 Tests/Lua/screenshot_test.lua
 ```
 
 ## AI Agent Skills
