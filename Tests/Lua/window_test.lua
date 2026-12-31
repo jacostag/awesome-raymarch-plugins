@@ -6,8 +6,8 @@ assert(d.fuzzy_score("kc", "KDE Connect") ~= nil)
 assert(d.fuzzy_score("kde", "KDE Connect") > d.fuzzy_score("kc", "KDE Connect"))
 assert(d.fuzzy_score("zzz", "KDE Connect") == nil)
 
--- KWin /WindowsRunner parser (with huge icon-data stripped + \u200b cleanup)
-local runner_raw = [[([('0_{6c4d6f5a-87cc-40de-a979-c94b30a69f18}', 'KDE Connect', 'kdeconnect', 100, 0.8, {'subtext': <'Activate running window on Desktop 1'>}), ('0_{a2f5aac4-add1-48a1-8b10-e98570b08a1c}', 'Microsoft\u200b Edge', '', 100, 0.8, {'icon-data': <(93, 93, 372, true, 8, 4, [byte 0x00, 0x01])>, 'subtext': <'Activate running window on Desktop 2'>})])]]
+-- KWin /WindowsRunner parser (with huge icon-data stripped + \u200b cleanup + 8_ desktop rows skipped)
+local runner_raw = [[([('0_{6c4d6f5a-87cc-40de-a979-c94b30a69f18}', 'KDE Connect', 'kdeconnect', 100, 0.8, {'subtext': <'Activate running window on Desktop 1'>}), ('8_c7685390-3818-47bd-8737-c54e47a5d361', 'Desktop 2', 'user-desktop', 100, 0.8, {'subtext': <'Switch to desktop Desktop 2'>}), ('0_{a2f5aac4-add1-48a1-8b10-e98570b08a1c}', 'Microsoft\u200b Edge', '', 100, 0.8, {'icon-data': <(93, 93, 372, true, 8, 4, [byte 0x00, 0x01])>, 'subtext': <'Activate running window on Desktop 2'>})])]]
 local kwin_wins = d.parse_kwin_runner(runner_raw)
 assert(#kwin_wins == 2)
 assert(kwin_wins[1].id == "kwin-run:0_{6c4d6f5a-87cc-40de-a979-c94b30a69f18}" and kwin_wins[1].title == "KDE Connect")

@@ -136,7 +136,7 @@ local function parse_kwin_runner(raw)
         local id = read_q()
         local title = read_q()
         local icon = read_q()
-        if id and title and id ~= "" and not seen[id] then
+        if id and title and id ~= "" and not id:match("^8_") and not seen[id] then
             seen[id] = true
             local sub = entry:match("'subtext':%s*<'([^']*)'")
             local detail = sub and unescape_gdbus(sub) or "KDE window"
